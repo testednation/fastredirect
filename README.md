@@ -106,9 +106,13 @@ Staged binaries in `dist/`:
 .\dist\fastredirect.exe ifeo remove OldApp.exe
 ```
 
-### Native Win32 GUI Manager
+### Native Win32 GUI Manager (`FastRedirect Studio`)
 
-Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Windows/XP) to scan folders or installed apps, drag-and-drop legacy `.exe` files, pick backend/backdrop/Smart-Dark presets, and launch, wrap, or patch with one click.
+<p align="center">
+  <img src="assets/gui_preview.png" alt="FastRedirect Studio GUI" width="820" />
+</p>
+
+Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Windows/XP) to scan folders or installed apps asynchronously, drag-and-drop legacy `.exe` files, inspect PE/MZ/NE headers and legacy scores live, edit `fastredirect.json` profiles, manage IFEO auto-hooks, and launch, wrap, or patch with one click.
 
 > **Safety Bypass**: Hold `Shift` while launching any wrapped or patched application to bypass FastRedirect cleanly for that run. System directories (`System32`, `SysWOW64`, `WinSxS`, `WindowsApps`), critical Windows processes, and known anti-cheat binaries are excluded automatically.
 

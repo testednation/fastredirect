@@ -181,6 +181,7 @@ target_link_libraries(${CLI_NAME} PRIVATE fr_console shell32)
 # Native Win32 GUI Manager (fastredirect_ui.exe / fastredirect_ui32.exe)
 add_executable(${GUI_NAME} WIN32
     src/gui/main_gui.cpp
+    src/gui/fluent_ui.cpp
     src/resources/fastredirect.rc
 )
 fr_apply_xp_flags(${GUI_NAME} TRUE)
