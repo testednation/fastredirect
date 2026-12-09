@@ -1,0 +1,12 @@
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+
+set(MINGW_PREFIX "x86_64-w64-mingw32-")
+set(CMAKE_C_COMPILER "${MINGW_PREFIX}gcc.exe")
+set(CMAKE_CXX_COMPILER "${MINGW_PREFIX}g++.exe")
+set(CMAKE_RC_COMPILER "${MINGW_PREFIX}windres.exe")
+set(CMAKE_AR "${MINGW_PREFIX}ar.exe")
+
+set(FR_ARCH "x64")
+set(FR_BITS 64)
+set(FR_SUBSYSTEM_VER "5.02")

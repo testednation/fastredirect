@@ -1,0 +1,150 @@
+<p align="center">
+  <img src="assets/fastredirect.png" alt="FastRedirect Icon" width="160" height="160" />
+</p>
+
+<h1 align="center">FastRedirect</h1>
+
+<p align="center">
+  <strong>Legacy Win32 / DOS / Console GPU Translator, Modern Styling Engine, Static PE Patcher &amp; Runtime Wrapper</strong><br/>
+  Runs natively on <strong>Windows XP SP3 through Windows 11</strong> (<code>x86</code> &amp; <code>x64</code>) with zero Vista+ static imports.
+</p>
+
+---
+
+## Overview
+
+**FastRedirect** scans for legacy Windows applications (16-bit DOS/Win16 through Win32 XP–11 and legacy console apps) and modernizes them with:
+
+- **Tiered GDI-to-GPU Translation**: Intercepts core Win32 GDI/USER32 rendering (`BeginPaint`/`EndPaint`, `FillRect`, `Rectangle`, `RoundRect`, `Ellipse`, `LineTo`, `ExtTextOutW`, `DrawTextW`, `BitBlt`/`StretchBlt`) with shared GDI-interop surfaces so unhooked GDI calls and native child controls (`BUTTON`, `EDIT`, `LISTBOX`) stay visible and responsive.
+- **Full Smart-Dark & Modern Styling Pipeline**:
+  - **Windows 11**: DWM Mica / Mica Alt / Acrylic (`DWMWA_SYSTEMBACKDROP_TYPE`), Dark Titlebar (`DWMWA_USE_IMMERSIVE_DARK_MODE`), Rounded Corners, and `uxtheme.dll` dark scrollbars/menus (`DarkMode_Explorer`).
+  - **Windows 10**: Acrylic/Blur composition (`SetWindowCompositionAttribute`), Dark Titlebar, and dark `uxtheme` controls.
+  - **Windows 7 / Vista**: DWM BlurBehind (`DwmEnableBlurBehindWindow`) + dark control theming.
+  - **Windows XP SP3 (or `--force-xp-chrome` on any OS)**: Custom rounded dark non-client frame (`WM_NCCALCSIZE` / `WM_NCPAINT` / `WM_NCHITTEST`) with Win11-style caption buttons.
+  - **Client-Area Dark Mode**: `GetSysColor` / `GetSysColorBrush` / `WM_CTLCOLOR*` remapping plus an embedded **HLSL Smart-Dark Luminance Shader** (PS 4.0 on D3D11, PS 2.0 on D3D9, with CPU fallback) for apps that hardcode literal `RGB(255,255,255)`.
+- **Virtual-DPI Layout + Native-DPI GPU Rendering**: Declares Per-Monitor V2 DPI awareness so swapchains and DirectWrite text rasterize at native physical monitor DPI while preserving legacy 96-DPI layouts.
+- **Four Non-Exclusive Delivery Modes** (all loading `fr_runtime32.dll` / `fr_runtime64.dll`):
+  1. **Suspended-Launch Injector** (`fastredirect launch`, with automatic cross-bitness `x86` ↔ `x64` routing via `fr_inject32.exe` / `fr_inject64.exe`).
+  2. **Windows IFEO Debugger Integration** (`fastredirect ifeo add/remove/list`) using `DEBUG_ONLY_THIS_PROCESS` + `DebugActiveProcessStop` to avoid recursion.
+  3. **Drop-in Proxy DLL Wrapper** (`fastredirect wrap` / `unwrap`) deploying a forwarding `version.dll` + runtime DLL beside the target `.exe`.
+  4. **Static PE Patcher** (`fastredirect patch` / `unpatch`) appending a `.fredir` import section (`fr_runtimeXX.dll` ordinal `#1`), updating `RT_MANIFEST` for ComCtl32 v6 + Per-Monitor V2 DPI, recalculating PE checksums, guarding signed/system binaries, and keeping atomic `.exe.bak` backups.
+- **Legacy Console GPU Renderer & 16-bit DOS/Win16 Delegation**: Renders Win32 console streams in a modern GPU window with ANSI color support and delegates 16-bit `MZ` (DOS) / `NE` (Win16) binaries to DOSBox-X / otvdm on 64-bit Windows (styling their host windows) or native NTVDM on 32-bit XP.
+
+---
+
+## OS Capability & Fallback Matrix
+
+Every post-XP API (`dwmapi`, `uxtheme` ordinals, `shcore`, `d3d11`, `dxgi`, `d2d1`, `dwrite`, `dcomp`, `d3d9`, `d3dcompiler`, `ConPTY`) is resolved dynamically at runtime via `fr::OsLoader`. All shipped binaries link strictly against XP-era system libraries (`KERNEL32`, `USER32`, `GDI32`, `ADVAPI32`, `SHELL32`, `COMCTL32`, `OLE32`, `msvcrt.dll`) with subsystem version `5.01` (`x86`) / `5.02` (`x64`).
+
+| Feature | Windows 11 (22H2+) | Windows 10 (1809+) | Windows 7 / Vista | Windows XP SP3 |
+| :--- | :--- | :--- | :--- | :--- |
+| **GPU Backend** | DirectComposition + D2D 1.1 + DirectWrite | DirectComposition + D2D 1.1 + DirectWrite | Direct2D 1.0 + DirectWrite | Direct3D 9 / 9Ex |
+| **GDI Interop** | `D3D11_RESOURCE_MISC_GDI_COMPATIBLE` + `ID2D1GdiInteropRenderTarget` | `D3D11_RESOURCE_MISC_GDI_COMPATIBLE` + `ID2D1GdiInteropRenderTarget` | `ID2D1GdiInteropRenderTarget` | `IDirect3DSurface9::GetDC()` |
+| **Backdrop & Chrome** | DWM Mica / Mica Alt / Acrylic + Rounded Corners | Acrylic / Blur + Dark Titlebar | DWM BlurBehind / Custom NC | Custom Rounded Dark NC Frame |
+| **Smart-Dark Shader** | HLSL PS 4.0 (D3D11) | HLSL PS 4.0 (D3D11) | CPU / D3D fallback | HLSL PS 2.0 (D3D9) + CPU fallback |
+| **16-bit DOS / Win16** | DOSBox-X / otvdm delegation | DOSBox-X / otvdm delegation | Delegate (`x64`) / NTVDM (`x86`) | Native NTVDM + GPU Console |
+
+---
+
+## Building from Source
+
+Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **Ninja** (e.g. `w64devkit`).
+
+```powershell
+# Build both x64 (subsystem 5.02) and x86 (subsystem 5.01) and stage into dist/
+.\build.ps1 -Arch all -BuildType Release
+
+# Run full unit test suite, XP ABI static import audit, and live GPU E2E tests
+.\tests\verify_all.ps1
+```
+
+Staged binaries in `dist/`:
+- `fastredirect.exe` / `fastredirect32.exe` — CLI scanner, launcher, wrapper, PE patcher, IFEO manager, GPU console host
+- `fastredirect_ui.exe` / `fastredirect_ui32.exe` — Native Win32 GUI manager (with drag-and-drop EXE support)
+- `fr_runtime64.dll` / `fr_runtime32.dll` — Core in-process runtime DLL (`FR_Bootstrap @1`)
+- `fr_inject64.exe` / `fr_inject32.exe` — Cross-bitness suspended-launch & IFEO injector helpers
+- `proxy/x64/version.dll` & `proxy/x86/version.dll` — Drop-in forwarding proxy DLLs
+- `fastredirect.json` — Default global & per-app JSON configuration
+
+---
+
+## Usage
+
+### CLI
+
+```powershell
+# Display host OS tier and dynamically detected GPU/DWM/ConPTY capabilities
+.\dist\fastredirect.exe info
+
+# Scan a directory or installed applications for legacy Win32/DOS/Console binaries
+.\dist\fastredirect.exe scan "C:\LegacyApps"
+.\dist\fastredirect.exe scan --installed --json
+
+# Inspect a single binary (PE32/PE32+/MZ/NE headers, manifest, imports, legacy score)
+.\dist\fastredirect.exe inspect .\dist\samples\legacy_gdi_app32.exe
+
+# Launch a legacy app with modern GPU rendering & Win11 Mica styling
+.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --backend dcomp --backdrop mica
+
+# Force the XP Direct3D 9 backend + custom dark non-client chrome on any OS
+.\dist\fastredirect.exe launch .\dist\samples\hardcoded_white_app32.exe --backend d3d9 --force-xp-chrome
+
+# Run a legacy Win32 console app in the GPU Console Renderer
+.\dist\fastredirect.exe console .\dist\samples\legacy_console_app32.exe
+
+# Deploy / remove drop-in version.dll proxy beside an executable
+.\dist\fastredirect.exe wrap "C:\LegacyApps\OldApp.exe"
+.\dist\fastredirect.exe unwrap "C:\LegacyApps\OldApp.exe"
+
+# Statically patch / unpatch an unsigned PE executable (creates .exe.bak automatically)
+.\dist\fastredirect.exe patch "C:\LegacyApps\OldApp.exe"
+.\dist\fastredirect.exe unpatch "C:\LegacyApps\OldApp.exe"
+
+# Register transparent IFEO debugger hooking (requires Administrator)
+.\dist\fastredirect.exe ifeo add OldApp.exe
+.\dist\fastredirect.exe ifeo list
+.\dist\fastredirect.exe ifeo remove OldApp.exe
+```
+
+### Native Win32 GUI Manager
+
+Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Windows/XP) to scan folders or installed apps, drag-and-drop legacy `.exe` files, pick backend/backdrop/Smart-Dark presets, and launch, wrap, or patch with one click.
+
+> **Safety Bypass**: Hold `Shift` while launching any wrapped or patched application to bypass FastRedirect cleanly for that run. System directories (`System32`, `SysWOW64`, `WinSxS`, `WindowsApps`), critical Windows processes, and known anti-cheat binaries are excluded automatically.
+
+---
+
+## Configuration (`fastredirect.json`)
+
+```json
+{
+  "version": 1,
+  "allow_shift_bypass": true,
+  "dosbox_path": "C:\\DOSBox-X\\dosbox-x.exe",
+  "otvdm_path": "C:\\otvdm\\otvdmw.exe",
+  "defaults": {
+    "enabled": true,
+    "backend": "auto",
+    "backdrop": "mica",
+    "smart_dark": "syscolor_and_shader",
+    "dpi_mode": "virtual_dpi_gpu",
+    "dark_titlebar": true,
+    "rounded_corners": true,
+    "force_xp_chrome": false,
+    "smart_dark_strength": 0.85,
+    "smart_dark_threshold": 0.72
+  },
+  "apps": {
+    "oldapp.exe": {
+      "backend": "d3d9",
+      "force_xp_chrome": true
+    }
+  }
+}
+```
+
+---
+
+## License
+
+MIT License. Includes vendored [MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-Clause).

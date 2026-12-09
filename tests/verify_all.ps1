@@ -1,0 +1,119 @@
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$dist = Join-Path $root "dist"
+$objdump = "C:\tools\w64devkit\bin\objdump.exe"
+$fails = 0
+
+function Assert-True([bool]$cond, [string]$msg) {
+    if ($cond) {
+        Write-Host "[PASS] $msg" -ForegroundColor Green
+    } else {
+        Write-Host "[FAIL] $msg" -ForegroundColor Red
+        $script:fails++
+    }
+}
+
+Write-Host "=== 1. Unit Tests (x64 & x86) ===" -ForegroundColor Cyan
+& "$root\build\x64\fr_unit_tests.exe"
+Assert-True ($LASTEXITCODE -eq 0) "x64 unit tests passed"
+& "$root\build\x86\fr_unit_tests.exe"
+Assert-True ($LASTEXITCODE -eq 0) "x86 unit tests passed"
+
+Write-Host "`n=== 2. CLI info & scan ===" -ForegroundColor Cyan
+& "$dist\fastredirect.exe" info
+Assert-True ($LASTEXITCODE -eq 0) "fastredirect info succeeded"
+& "$dist\fastredirect.exe" scan "$dist\samples"
+Assert-True ($LASTEXITCODE -eq 0) "fastredirect scan succeeded"
+
+Write-Host "`n=== 3. XP ABI Static Import Audit (Zero Vista+ Static DLLs) ===" -ForegroundColor Cyan
+$forbidden = @('dwmapi.dll','d2d1.dll','dwrite.dll','dcomp.dll','d3d11.dll','dxgi.dll','d3d9.dll','shcore.dll','uxtheme.dll','api-ms-win-crt','ucrtbase.dll','vcruntime')
+$bins = Get-ChildItem $dist -Recurse -Include *.exe,*.dll | Where-Object { $_.DirectoryName -notlike "*\samples*" }
+foreach ($b in $bins) {
+    $dump = & $objdump -p $b.FullName
+    $dlls = ($dump | Select-String "DLL Name:") -replace '.*DLL Name:\s*', ''
+    $subMaj = (($dump | Select-String "MajorSubsystemVersion") -replace '.*MajorSubsystemVersion\s*', '').Trim()
+    $bad = @()
+    foreach ($d in $dlls) {
+        $dl = $d.Trim().ToLower()
+        foreach ($f in $forbidden) {
+            if ($dl -like "*$f*") { $bad += $d.Trim() }
+        }
+    }
+    Assert-True ($subMaj -eq "5" -and $bad.Count -eq 0) "$($b.Name): Subsystem=5.x, Imports=[$($dlls -join ', ')]"
+}
+
+$tmp = Join-Path $env:TEMP "fr_e2e_verify"
+if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+
+Write-Host "`n=== 4. Live E2E: 64-bit Win11 DComp+D2D1.1+DirectWrite Injection ===" -ForegroundColor Cyan
+$logA = Join-Path $tmp "test_dcomp64.log"
+$env:FR_LOG_FILE = $logA
+& "$dist\fastredirect.exe" launch "$dist\samples\legacy_gdi_app64.exe" --auto-exit-ms=900 --backend dcomp --backdrop mica --wait
+Assert-True ($LASTEXITCODE -eq 0) "64-bit DComp launch exited cleanly"
+$txtA = if (Test-Path $logA) { Get-Content $logA -Raw } else { "" }
+Write-Host $txtA
+Assert-True ($txtA -match "Initialized DComp\+D2D1\.1\+DirectWrite") "DComp+D2D1.1+DirectWrite backend initialized"
+Assert-True ($txtA -match "First GPU frame presented") "First GPU frame presented via DComp+D2D1.1"
+
+Write-Host "`n=== 5. Live E2E: Cross-Bitness 32-bit x86 + Direct3D9-XP + Custom XP Chrome ===" -ForegroundColor Cyan
+$logB = Join-Path $tmp "test_d3d9_32.log"
+$env:FR_LOG_FILE = $logB
+& "$dist\fastredirect.exe" launch "$dist\samples\hardcoded_white_app32.exe" --auto-exit-ms=900 --backend d3d9 --force-xp-chrome --wait
+Assert-True ($LASTEXITCODE -eq 0) "32-bit D3D9-XP launch via 64-bit CLI exited cleanly"
+$txtB = if (Test-Path $logB) { Get-Content $logB -Raw } else { "" }
+Write-Host $txtB
+Assert-True ($txtB -match "32-bit") "Cross-bitness 32-bit runtime attached"
+Assert-True ($txtB -match "xp_chrome=1") "Custom XP dark chrome active"
+Assert-True ($txtB -match "Initialized Direct3D9-XP") "Direct3D9-XP backend initialized"
+Assert-True ($txtB -match "First GPU frame presented") "First GPU frame presented via Direct3D9-XP"
+
+Write-Host "`n=== 6. Live E2E: 32-bit Win7 D2D1.0+DirectWrite Backend ===" -ForegroundColor Cyan
+$logC = Join-Path $tmp "test_d2d7_32.log"
+$env:FR_LOG_FILE = $logC
+& "$dist\fastredirect.exe" launch "$dist\samples\legacy_gdi_app32.exe" --auto-exit-ms=900 --backend d2d7 --wait
+Assert-True ($LASTEXITCODE -eq 0) "32-bit D2D1.0 Win7 backend launch exited cleanly"
+$txtC = if (Test-Path $logC) { Get-Content $logC -Raw } else { "" }
+Write-Host $txtC
+Assert-True ($txtC -match "Initialized D2D1\.0\+DirectWrite") "Win7 D2D1.0 backend initialized"
+Assert-True ($txtC -match "First GPU frame presented") "First GPU frame presented via D2D1.0"
+
+Write-Host "`n=== 7. Live E2E: Static PE Patched EXE Direct Execution (No Launcher!) ===" -ForegroundColor Cyan
+$patchDir = Join-Path $tmp "patched_app"
+New-Item -ItemType Directory -Force -Path $patchDir | Out-Null
+$patchedExe = Join-Path $patchDir "legacy_gdi_app32.exe"
+Copy-Item "$dist\samples\legacy_gdi_app32.exe" $patchedExe -Force
+& "$dist\fastredirect.exe" patch $patchedExe
+Assert-True ($LASTEXITCODE -eq 0) "Static PE patch succeeded"
+$logD = Join-Path $tmp "test_patched_direct.log"
+$env:FR_LOG_FILE = $logD
+$env:FR_BACKEND = "auto"
+$env:FR_FORCE_XP_CHROME = ""
+# Execute the patched EXE directly WITHOUT fastredirect.exe launcher!
+$proc = Start-Process -FilePath $patchedExe -ArgumentList "--auto-exit-ms=900" -PassThru -Wait
+Assert-True ($proc.ExitCode -eq 0) "Statically patched 32-bit EXE ran directly and exited 0"
+$txtD = if (Test-Path $logD) { Get-Content $logD -Raw } else { "" }
+Write-Host $txtD
+Assert-True ($txtD -match "FastRedirect attached") "Patched EXE auto-loaded fr_runtime32.dll via .fredir import table"
+Assert-True ($txtD -match "First GPU frame presented") "Patched EXE presented GPU frame automatically"
+& "$dist\fastredirect.exe" unpatch $patchedExe
+Assert-True ($LASTEXITCODE -eq 0) "Static PE unpatch restored .bak cleanly"
+
+Write-Host "`n=== 8. Live E2E: Drop-in Proxy DLL Wrap & Unwrap ===" -ForegroundColor Cyan
+$wrapDir = Join-Path $tmp "wrapped_app"
+New-Item -ItemType Directory -Force -Path $wrapDir | Out-Null
+$wrapExe = Join-Path $wrapDir "legacy_gdi_app64.exe"
+Copy-Item "$dist\samples\legacy_gdi_app64.exe" $wrapExe -Force
+& "$dist\fastredirect.exe" wrap $wrapExe
+Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path "$wrapDir\version.dll") -and (Test-Path "$wrapDir\fr_runtime64.dll")) "Drop-in version.dll proxy deployed"
+& "$dist\fastredirect.exe" unwrap $wrapExe
+Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path "$wrapDir\version.dll")) "Drop-in version.dll proxy cleanly removed"
+
+Write-Host "`n=== 9. Live E2E: Legacy Console GPU Renderer ===" -ForegroundColor Cyan
+$env:FR_LOG_FILE = ""
+& "$dist\fastredirect.exe" console "$dist\samples\legacy_console_app32.exe" --auto-exit-ms=900
+Assert-True ($LASTEXITCODE -eq 0) "Legacy Console GPU Renderer ran and exited cleanly"
+
+Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+Write-Host "`n=== Verification Summary: $fails failure(s) ===" -ForegroundColor $(if ($fails -eq 0) { "Green" } else { "Red" })
+exit $fails

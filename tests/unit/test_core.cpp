@@ -1,0 +1,176 @@
+#include "fastredirect/common.h"
+#include "fastredirect/config.h"
+#include "fastredirect/injector.h"
+#include "fastredirect/json.h"
+#include "fastredirect/os_loader.h"
+#include "fastredirect/pe_inspector.h"
+#include "fastredirect/pe_patcher.h"
+#include <MinHook.h>
+#include <cstdio>
+
+static int g_failures = 0;
+
+#define CHECK(cond, msg) do { \
+    if (!(cond)) { \
+        std::printf("[FAIL] %s (line %d)\n", msg, __LINE__); \
+        ++g_failures; \
+    } else { \
+        std::printf("[PASS] %s\n", msg); \
+    } \
+} while (0)
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static int WINAPI dummy_target(int x) {
+    volatile int y = x + 1;
+    return y;
+}
+static decltype(&dummy_target) g_orig_dummy = nullptr;
+static int WINAPI dummy_detour(int x) { return g_orig_dummy(x) + 10; }
+
+int main() {
+    constexpr int kBits = static_cast<int>(sizeof(void*) * 8);
+    std::printf("=== FastRedirect Core + PE + Patcher Unit Tests (%d-bit) ===\n", kBits);
+
+    // 1. OS Loader test
+    auto& os = fr::OsLoader::instance();
+    os.ensure_graphics_loaded();
+    std::printf("Detected OS: %s (%lu.%lu build %lu, 64-bit OS=%d, WoW64=%d)\n",
+                os.tier_name(),
+                static_cast<unsigned long>(os.version.major),
+                static_cast<unsigned long>(os.version.minor),
+                static_cast<unsigned long>(os.version.build),
+                os.version.is_64bit_os ? 1 : 0,
+                os.version.is_wow64 ? 1 : 0);
+    CHECK(os.version.major >= 5, "OS version detected via RtlGetVersion");
+    CHECK(os.has_d3d9(), "Direct3D 9 dynamically loaded");
+
+    // 2. JSON parse & roundtrip test
+    const char* sample_json = R"({
+        // Comment allowed
+        "version": 1,
+        "allow_shift_bypass": true,
+        "defaults": {
+            "backend": "dcomp",
+            "backdrop": "mica_alt",
+            "smart_dark": "syscolor_and_shader",
+            "dpi_mode": "virtual_dpi_gpu",
+            "smart_dark_strength": 0.9
+        },
+        "apps": {
+            "notepad.exe": {
+                "backend": "d3d9",
+                "force_xp_chrome": true
+            }
+        }
+    })";
+    fr::Json parsed;
+    std::string err;
+    CHECK(fr::Json::parse(sample_json, parsed, &err), "JSON parsed with comments");
+    auto cfg = fr::GlobalConfig::from_json(parsed);
+    CHECK(cfg.defaults.backend == fr::BackendPreference::DCompD2D, "Default backend parsed");
+    CHECK(cfg.defaults.backdrop == fr::BackdropStyle::MicaAlt, "Default backdrop parsed");
+    auto np = cfg.resolve_for_exe(L"C:\\Legacy\\Notepad.EXE");
+    CHECK(np.backend == fr::BackendPreference::D3D9XP, "Per-app override resolved case-insensitively");
+    CHECK(np.force_xp_chrome == true, "Per-app force_xp_chrome inherited");
+    std::string dumped = cfg.to_json().dump(2);
+    fr::Json reparsed;
+    CHECK(fr::Json::parse(dumped, reparsed, &err), "JSON roundtrip re-parsed cleanly");
+
+    // 3. Safety exclusions test
+    CHECK(fr::is_process_excluded(L"C:\\Windows\\System32\\csrss.exe"), "csrss.exe excluded");
+    CHECK(fr::is_process_excluded(L"C:\\Games\\EasyAntiCheat.exe"), "EasyAntiCheat excluded");
+    CHECK(!fr::is_process_excluded(L"C:\\OldApps\\Winamp.exe"), "Legacy user app allowed");
+
+    // 4. MinHook trampoline test (via volatile ptr to prevent inlining)
+    using TargetFn = int(WINAPI*)(int);
+    volatile TargetFn call_target = &dummy_target;
+    CHECK(MH_Initialize() == MH_OK, "MH_Initialize succeeded");
+    CHECK(MH_CreateHook(reinterpret_cast<void*>(&dummy_target),
+                        reinterpret_cast<void*>(&dummy_detour),
+                        reinterpret_cast<void**>(&g_orig_dummy)) == MH_OK,
+          "MH_CreateHook succeeded");
+    CHECK(MH_EnableHook(reinterpret_cast<void*>(&dummy_target)) == MH_OK, "MH_EnableHook succeeded");
+    CHECK(call_target(5) == 16, "MinHook trampoline redirected call");
+    CHECK(MH_Uninitialize() == MH_OK, "MH_Uninitialize succeeded");
+
+    // 5. PE Inspector tests (Win32 Legacy GUI, Console, DOS16 MZ, Win16 NE)
+    std::wstring self_dir = fr::get_module_dir_w();
+    std::wstring gdi_sample = self_dir + (kBits == 64 ? L"\\legacy_gdi_app64.exe" : L"\\legacy_gdi_app32.exe");
+    std::wstring con_sample = self_dir + (kBits == 64 ? L"\\legacy_console_app64.exe" : L"\\legacy_console_app32.exe");
+
+    auto gdi_info = fr::inspect_binary(gdi_sample);
+    CHECK(gdi_info.valid && gdi_info.bits == kBits, "PE inspector parsed legacy_gdi_app");
+    CHECK(gdi_info.kind == fr::BinaryKind::Win32LegacyGui, "Classified as WIN32_LEGACY_GUI");
+    CHECK(gdi_info.uses_gdi && !gdi_info.uses_modern_gpu, "Detected pure GDI without modern GPU imports");
+    CHECK(!gdi_info.has_dpi_manifest && !gdi_info.has_comctl_v6, "Detected missing DPI & ComCtl32 v6 manifest");
+    CHECK(gdi_info.legacy_score >= 70, "High legacy score computed for XP-era GDI app");
+
+    auto con_info = fr::inspect_binary(con_sample);
+    CHECK(con_info.valid && con_info.kind == fr::BinaryKind::Win32Console, "Classified console sample as WIN32_CONSOLE");
+
+    // Create synthetic 16-bit DOS (MZ) and Win16 (NE) stubs in temp dir
+    wchar_t tmp_dir[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, tmp_dir);
+    std::wstring dos_stub = std::wstring(tmp_dir) + L"fr_test_dos16.exe";
+    std::wstring ne_stub = std::wstring(tmp_dir) + L"fr_test_win16.exe";
+    {
+        std::vector<uint8_t> mz(128, 0);
+        mz[0] = 'M'; mz[1] = 'Z';
+        fr::write_file_bytes(dos_stub, mz.data(), mz.size());
+        auto dinfo = fr::inspect_binary(dos_stub);
+        CHECK(dinfo.valid && dinfo.kind == fr::BinaryKind::Dos16 && dinfo.bits == 16,
+              "Detected 16-bit DOS MZ binary");
+
+        std::vector<uint8_t> ne(256, 0);
+        ne[0] = 'M'; ne[1] = 'Z';
+        uint32_t lfanew = 0x80;
+        std::memcpy(&ne[0x3C], &lfanew, 4);
+        ne[0x80] = 'N'; ne[0x81] = 'E';
+        fr::write_file_bytes(ne_stub, ne.data(), ne.size());
+        auto ninfo = fr::inspect_binary(ne_stub);
+        CHECK(ninfo.valid && ninfo.kind == fr::BinaryKind::Win16 && ninfo.bits == 16,
+              "Detected 16-bit Win16 NE binary");
+    }
+    DeleteFileW(dos_stub.c_str());
+    DeleteFileW(ne_stub.c_str());
+
+    // 6. Static PE Patcher & Unpatcher roundtrip test
+    std::wstring patch_copy = std::wstring(tmp_dir) + (kBits == 64 ? L"fr_patch_test64.exe" : L"fr_patch_test32.exe");
+    std::wstring patch_bak = patch_copy + L".bak";
+    DeleteFileW(patch_copy.c_str());
+    DeleteFileW(patch_bak.c_str());
+    CHECK(CopyFileW(gdi_sample.c_str(), patch_copy.c_str(), FALSE) != FALSE, "Copied sample EXE for patch test");
+
+    std::vector<uint8_t> orig_bytes;
+    fr::read_file_bytes(patch_copy, orig_bytes);
+
+    fr::PatchOptions popts;
+    popts.copy_runtime_beside_exe = false;
+    popts.inject_manifest = true;
+    auto pres = fr::patch_executable(patch_copy, popts);
+    CHECK(pres.ok, "Static PE patcher succeeded");
+
+    auto patched_info = fr::inspect_binary(patch_copy);
+    CHECK(patched_info.valid && patched_info.is_already_patched, "Patched PE contains .fredir / fr_runtime import");
+    CHECK(patched_info.has_dpi_manifest && patched_info.has_comctl_v6, "Patched PE has ComCtl32 v6 + DPI manifest");
+
+    bool found_rt_import = false;
+    std::string expected_dll = (kBits == 64) ? "fr_runtime64.dll" : "fr_runtime32.dll";
+    for (const auto& imp : patched_info.imports) {
+        if (fr::to_lower_a(imp) == expected_dll) found_rt_import = true;
+    }
+    CHECK(found_rt_import, "Patched PE import directory lists fr_runtimeXX.dll");
+
+    auto ures = fr::unpatch_executable(patch_copy);
+    CHECK(ures.ok, "Static PE unpatcher restored .bak cleanly");
+
+    std::vector<uint8_t> restored_bytes;
+    fr::read_file_bytes(patch_copy, restored_bytes);
+    CHECK(restored_bytes == orig_bytes, "Unpatched PE matches original bytes 100%");
+    DeleteFileW(patch_copy.c_str());
+
+    std::printf("Total failures: %d\n", g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

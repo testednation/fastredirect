@@ -1,0 +1,362 @@
+// Win32 API Hooking Layer for FastRedirect Runtime (fr_runtime32.dll / fr_runtime64.dll)
+// Uses vendored MinHook inline trampolines + per-window subclassing with strict re-entrancy guard.
+
+#include "fastredirect/common.h"
+#include "fastredirect/config.h"
+#include "fastredirect/dpi_mapper.h"
+#include "fastredirect/gdi_translator.h"
+#include "fastredirect/os_loader.h"
+#include "fastredirect/theme_engine.h"
+#include <MinHook.h>
+#include <unordered_map>
+
+namespace fr {
+
+namespace {
+
+// Thread-local re-entrancy guard: any internal GDI/USER32 call made by our hooks/backends
+// passes straight through to the original Win32 function.
+thread_local int t_hook_depth = 0;
+
+struct HookGuard {
+    HookGuard() { ++t_hook_depth; }
+    ~HookGuard() { --t_hook_depth; }
+};
+
+AppProfile g_profile;
+bool g_hooks_installed = false;
+
+Mutex g_sub_mutex;
+std::unordered_map<HWND, WNDPROC> g_orig_wndprocs;
+
+// Original function trampolines
+using PfnCreateWindowExW = HWND(WINAPI*)(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
+using PfnCreateWindowExA = HWND(WINAPI*)(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
+using PfnDestroyWindow   = BOOL(WINAPI*)(HWND);
+using PfnBeginPaint      = HDC(WINAPI*)(HWND, LPPAINTSTRUCT);
+using PfnEndPaint        = BOOL(WINAPI*)(HWND, const PAINTSTRUCT*);
+using PfnGetSysColor     = DWORD(WINAPI*)(int);
+using PfnGetSysColorBrush = HBRUSH(WINAPI*)(int);
+using PfnFillRect        = int(WINAPI*)(HDC, const RECT*, HBRUSH);
+using PfnRectangle       = BOOL(WINAPI*)(HDC, int, int, int, int);
+using PfnRoundRect       = BOOL(WINAPI*)(HDC, int, int, int, int, int, int);
+using PfnEllipse         = BOOL(WINAPI*)(HDC, int, int, int, int);
+using PfnLineTo          = BOOL(WINAPI*)(HDC, int, int);
+using PfnExtTextOutW     = BOOL(WINAPI*)(HDC, int, int, UINT, const RECT*, LPCWSTR, UINT, const INT*);
+using PfnDrawTextW       = int(WINAPI*)(HDC, LPCWSTR, int, LPRECT, UINT);
+using PfnBitBlt          = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, DWORD);
+using PfnStretchBlt      = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, DWORD);
+
+PfnCreateWindowExW  orig_CreateWindowExW = nullptr;
+PfnCreateWindowExA  orig_CreateWindowExA = nullptr;
+PfnDestroyWindow    orig_DestroyWindow = nullptr;
+PfnBeginPaint       orig_BeginPaint = nullptr;
+PfnEndPaint         orig_EndPaint = nullptr;
+PfnGetSysColor      orig_GetSysColor = nullptr;
+PfnGetSysColorBrush orig_GetSysColorBrush = nullptr;
+PfnFillRect         orig_FillRect = nullptr;
+PfnRectangle        orig_Rectangle = nullptr;
+PfnRoundRect        orig_RoundRect = nullptr;
+PfnEllipse          orig_Ellipse = nullptr;
+PfnLineTo           orig_LineTo = nullptr;
+PfnExtTextOutW      orig_ExtTextOutW = nullptr;
+PfnDrawTextW        orig_DrawTextW = nullptr;
+PfnBitBlt           orig_BitBlt = nullptr;
+PfnStretchBlt       orig_StretchBlt = nullptr;
+
+static constexpr UINT FR_WM_DPICHANGED = 0x02E0;
+
+LRESULT CALLBACK fr_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    WNDPROC orig = nullptr;
+    {
+        LockGuard lk(g_sub_mutex);
+        auto it = g_orig_wndprocs.find(hwnd);
+        if (it != g_orig_wndprocs.end()) orig = it->second;
+    }
+
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        LRESULT out = 0;
+
+        // 1. Custom XP Non-Client Chrome (active on WinXP or --force-xp-chrome)
+        if (ThemeEngine::instance().handle_xp_nc_message(hwnd, msg, wp, lp, g_profile, out)) {
+            return out;
+        }
+
+        // 2. Dark Mode Child Control colors (WM_CTLCOLOR*)
+        if (msg >= WM_CTLCOLORMSGBOX && msg <= WM_CTLCOLORSTATIC) {
+            if (ThemeEngine::instance().handle_ctlcolor(msg, reinterpret_cast<HDC>(wp),
+                                                        reinterpret_cast<HWND>(lp), g_profile, out)) {
+                return out;
+            }
+        }
+
+        // 3. Per-Monitor DPI Change
+        if (msg == FR_WM_DPICHANGED) {
+            UINT new_dpi = HIWORD(wp);
+            const RECT* suggested = reinterpret_cast<const RECT*>(lp);
+            DpiMapper::instance().on_dpi_changed(hwnd, new_dpi, suggested, g_profile);
+            RECT cr = {};
+            GetClientRect(hwnd, &cr);
+            auto st = DpiMapper::instance().get_window_dpi(hwnd, g_profile);
+            GdiTranslator::instance().on_window_resized(
+                hwnd, static_cast<uint32_t>(cr.right - cr.left),
+                static_cast<uint32_t>(cr.bottom - cr.top),
+                st.virtual_dpi_active ? st.scale : 1.0f);
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return 0;
+        }
+
+        // 4. Resize GPU Swapchain on WM_SIZE
+        if (msg == WM_SIZE && wp != SIZE_MINIMIZED) {
+            uint32_t pw = LOWORD(lp);
+            uint32_t ph = HIWORD(lp);
+            auto st = DpiMapper::instance().get_window_dpi(hwnd, g_profile);
+            GdiTranslator::instance().on_window_resized(hwnd, pw, ph, st.virtual_dpi_active ? st.scale : 1.0f);
+        }
+
+        // 5. Cleanup on WM_NCDESTROY
+        if (msg == WM_NCDESTROY) {
+            GdiTranslator::instance().on_window_destroyed(hwnd);
+            DpiMapper::instance().remove_window(hwnd);
+            LockGuard lk(g_sub_mutex);
+            g_orig_wndprocs.erase(hwnd);
+        }
+    }
+
+    if (orig) return CallWindowProcW(orig, hwnd, msg, wp, lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void attach_window(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    HookGuard guard;
+
+    ThemeEngine::instance().apply_to_window(hwnd, g_profile);
+
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if (!(style & WS_CHILD)) {
+        // Ensure child controls are never erased by parent GPU visual
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_CLIPCHILDREN);
+        GdiTranslator::instance().on_window_created(hwnd);
+
+        LockGuard lk(g_sub_mutex);
+        if (g_orig_wndprocs.find(hwnd) == g_orig_wndprocs.end()) {
+            WNDPROC prev = reinterpret_cast<WNDPROC>(
+                SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&fr_subclass_proc)));
+            if (prev && prev != &fr_subclass_proc) {
+                g_orig_wndprocs[hwnd] = prev;
+            }
+        }
+    }
+}
+
+HWND WINAPI hook_CreateWindowExW(DWORD ex, LPCWSTR cls, LPCWSTR name, DWORD style,
+                                 int x, int y, int w, int h, HWND parent, HMENU menu,
+                                 HINSTANCE inst, LPVOID param) {
+    HWND hwnd = orig_CreateWindowExW(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
+    if (hwnd && t_hook_depth == 0) {
+        attach_window(hwnd);
+    }
+    return hwnd;
+}
+
+HWND WINAPI hook_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR name, DWORD style,
+                                 int x, int y, int w, int h, HWND parent, HMENU menu,
+                                 HINSTANCE inst, LPVOID param) {
+    HWND hwnd = orig_CreateWindowExA(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
+    if (hwnd && t_hook_depth == 0) {
+        attach_window(hwnd);
+    }
+    return hwnd;
+}
+
+BOOL WINAPI hook_DestroyWindow(HWND hwnd) {
+    if (t_hook_depth == 0 && hwnd) {
+        HookGuard guard;
+        GdiTranslator::instance().on_window_destroyed(hwnd);
+        DpiMapper::instance().remove_window(hwnd);
+    }
+    return orig_DestroyWindow(hwnd);
+}
+
+HDC WINAPI hook_BeginPaint(HWND hwnd, LPPAINTSTRUCT ps) {
+    HDC hdc = orig_BeginPaint(hwnd, ps);
+    if (hdc && ps && t_hook_depth == 0) {
+        HookGuard guard;
+        GdiTranslator::instance().on_begin_paint(hwnd, hdc, *ps);
+    }
+    return hdc;
+}
+
+BOOL WINAPI hook_EndPaint(HWND hwnd, const PAINTSTRUCT* ps) {
+    if (ps && t_hook_depth == 0) {
+        HookGuard guard;
+        GdiTranslator::instance().on_end_paint(hwnd, *ps);
+    }
+    return orig_EndPaint(hwnd, ps);
+}
+
+DWORD WINAPI hook_GetSysColor(int nIndex) {
+    DWORD orig = orig_GetSysColor(nIndex);
+    if (t_hook_depth == 0 && ThemeEngine::instance().should_remap_syscolors(g_profile)) {
+        return ThemeEngine::instance().remap_sys_color(nIndex, orig);
+    }
+    return orig;
+}
+
+HBRUSH WINAPI hook_GetSysColorBrush(int nIndex) {
+    if (t_hook_depth == 0 && ThemeEngine::instance().should_remap_syscolors(g_profile)) {
+        HookGuard guard;
+        if (HBRUSH br = ThemeEngine::instance().get_dark_sys_brush(nIndex)) {
+            return br;
+        }
+    }
+    return orig_GetSysColorBrush(nIndex);
+}
+
+int WINAPI hook_FillRect(HDC hdc, const RECT* rc, HBRUSH br) {
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_fill_rect(hdc, rc, br)) {
+            return 1;
+        }
+    }
+    return orig_FillRect(hdc, rc, br);
+}
+
+BOOL WINAPI hook_Rectangle(HDC hdc, int l, int t, int r, int b) {
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_rectangle(hdc, l, t, r, b)) return TRUE;
+    }
+    return orig_Rectangle(hdc, l, t, r, b);
+}
+
+BOOL WINAPI hook_RoundRect(HDC hdc, int l, int t, int r, int b, int w, int h) {
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_round_rect(hdc, l, t, r, b, w, h)) return TRUE;
+    }
+    return orig_RoundRect(hdc, l, t, r, b, w, h);
+}
+
+BOOL WINAPI hook_Ellipse(HDC hdc, int l, int t, int r, int b) {
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_ellipse(hdc, l, t, r, b)) return TRUE;
+    }
+    return orig_Ellipse(hdc, l, t, r, b);
+}
+
+BOOL WINAPI hook_LineTo(HDC hdc, int x, int y) {
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_line_to(hdc, x, y)) return TRUE;
+    }
+    return orig_LineTo(hdc, x, y);
+}
+
+BOOL WINAPI hook_ExtTextOutW(HDC hdc, int x, int y, UINT opts, const RECT* lprect,
+                             LPCWSTR str, UINT count, const INT* dx) {
+    if (t_hook_depth == 0 && !(opts & ETO_GLYPH_INDEX)) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_ext_text_out(hdc, x, y, opts, lprect, str, count)) {
+            return TRUE;
+        }
+    }
+    return orig_ExtTextOutW(hdc, x, y, opts, lprect, str, count, dx);
+}
+
+int WINAPI hook_DrawTextW(HDC hdc, LPCWSTR str, int count, LPRECT rc, UINT fmt) {
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_draw_text(hdc, str, count, rc, fmt)) {
+            return rc ? (rc->bottom - rc->top) : 1;
+        }
+    }
+    return orig_DrawTextW(hdc, str, count, rc, fmt);
+}
+
+BOOL WINAPI hook_BitBlt(HDC dst, int dx, int dy, int w, int h, HDC src, int sx, int sy, DWORD rop) {
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_bitblt(dst, dx, dy, w, h, src, sx, sy, rop)) {
+            return TRUE;
+        }
+    }
+    return orig_BitBlt(dst, dx, dy, w, h, src, sx, sy, rop);
+}
+
+BOOL WINAPI hook_StretchBlt(HDC dst, int dx, int dy, int dw, int dh,
+                            HDC src, int sx, int sy, int sw, int sh, DWORD rop) {
+    if (t_hook_depth == 0) {
+        HookGuard guard;
+        if (GdiTranslator::instance().translate_stretchblt(dst, dx, dy, dw, dh, src, sx, sy, sw, sh, rop)) {
+            return TRUE;
+        }
+    }
+    return orig_StretchBlt(dst, dx, dy, dw, dh, src, sx, sy, sw, sh, rop);
+}
+
+template <typename Fn>
+void create_api_hook(LPCWSTR mod_name, LPCSTR proc_name, Fn detour, Fn* orig) {
+    MH_CreateHookApi(mod_name, proc_name, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(orig));
+}
+
+} // namespace
+
+void runtime_install_hooks(const AppProfile& profile) {
+    if (g_hooks_installed) return;
+    g_profile = profile;
+
+    DpiMapper::instance().init_process(g_profile);
+    GdiTranslator::instance().configure(g_profile);
+
+    if (MH_Initialize() != MH_OK) {
+        log_msg(LogLevel::Error, "hooks", "MH_Initialize failed!");
+        return;
+    }
+
+    // USER32 hooks
+    create_api_hook(L"user32.dll", "CreateWindowExW", &hook_CreateWindowExW, &orig_CreateWindowExW);
+    create_api_hook(L"user32.dll", "CreateWindowExA", &hook_CreateWindowExA, &orig_CreateWindowExA);
+    create_api_hook(L"user32.dll", "DestroyWindow",   &hook_DestroyWindow,   &orig_DestroyWindow);
+    create_api_hook(L"user32.dll", "BeginPaint",      &hook_BeginPaint,      &orig_BeginPaint);
+    create_api_hook(L"user32.dll", "EndPaint",        &hook_EndPaint,        &orig_EndPaint);
+    create_api_hook(L"user32.dll", "GetSysColor",     &hook_GetSysColor,     &orig_GetSysColor);
+    create_api_hook(L"user32.dll", "GetSysColorBrush",&hook_GetSysColorBrush,&orig_GetSysColorBrush);
+    create_api_hook(L"user32.dll", "FillRect",        &hook_FillRect,        &orig_FillRect);
+    create_api_hook(L"user32.dll", "DrawTextW",       &hook_DrawTextW,       &orig_DrawTextW);
+
+    // GDI32 hooks
+    if (g_profile.gdi_translation) {
+        create_api_hook(L"gdi32.dll", "Rectangle",  &hook_Rectangle,  &orig_Rectangle);
+        create_api_hook(L"gdi32.dll", "RoundRect",  &hook_RoundRect,  &orig_RoundRect);
+        create_api_hook(L"gdi32.dll", "Ellipse",    &hook_Ellipse,    &orig_Ellipse);
+        create_api_hook(L"gdi32.dll", "LineTo",     &hook_LineTo,     &orig_LineTo);
+        create_api_hook(L"gdi32.dll", "ExtTextOutW",&hook_ExtTextOutW,&orig_ExtTextOutW);
+        create_api_hook(L"gdi32.dll", "BitBlt",     &hook_BitBlt,     &orig_BitBlt);
+        create_api_hook(L"gdi32.dll", "StretchBlt", &hook_StretchBlt, &orig_StretchBlt);
+    }
+
+    MH_EnableHook(MH_ALL_HOOKS);
+    g_hooks_installed = true;
+
+    log_msg(LogLevel::Info, "hooks",
+            "Installed Win32/GDI hooks (backend=%s, backdrop=%s, smart_dark=%s, dpi=%s, xp_chrome=%d)",
+            to_string(g_profile.backend), to_string(g_profile.backdrop),
+            to_string(g_profile.smart_dark), to_string(g_profile.dpi_mode),
+            g_profile.force_xp_chrome ? 1 : 0);
+}
+
+void runtime_uninstall_hooks() {
+    if (!g_hooks_installed) return;
+    g_hooks_installed = false;
+    MH_DisableHook(MH_ALL_HOOKS);
+    MH_Uninitialize();
+    GdiTranslator::instance().shutdown();
+    ThemeEngine::instance().shutdown();
+}
+
+} // namespace fr

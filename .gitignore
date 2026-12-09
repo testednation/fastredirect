@@ -1,0 +1,16 @@
+# Build and staging outputs
+build/
+dist/
+
+# Visual Studio / CMake / IDE
+.vs/
+.vscode/
+out/
+CMakeUserPresets.json
+
+# Backup & runtime logs
+*.bak
+*.log
+*.pdb
+*.tmp
+fastredirect.log

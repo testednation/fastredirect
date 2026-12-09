@@ -1,0 +1,320 @@
+#include "fastredirect/injector.h"
+#include "fastredirect/config.h"
+#include "fastredirect/pe_inspector.h"
+
+namespace fr {
+
+namespace {
+
+bool set_optional_env_vars(const LaunchOptions& opts) {
+    if (!opts.env_backend.empty()) SetEnvironmentVariableA("FR_BACKEND", opts.env_backend.c_str());
+    if (!opts.env_backdrop.empty()) SetEnvironmentVariableA("FR_BACKDROP", opts.env_backdrop.c_str());
+    if (!opts.env_smart_dark.empty()) SetEnvironmentVariableA("FR_SMART_DARK", opts.env_smart_dark.c_str());
+    if (opts.env_force_xp_chrome) SetEnvironmentVariableA("FR_FORCE_XP_CHROME", "1");
+    return true;
+}
+
+std::wstring build_cmd_line(const std::wstring& exe, const std::wstring& args) {
+    std::wstring cmd = L"\"" + exe + L"\"";
+    if (!args.empty()) {
+        cmd += L" ";
+        cmd += args;
+    }
+    return cmd;
+}
+
+} // namespace
+
+bool inject_dll_into_process(HANDLE hProcess, const std::wstring& dll_path, std::string& err) {
+    if (!file_exists_w(dll_path)) {
+        err = "Runtime DLL not found: " + wide_to_utf8(dll_path);
+        return false;
+    }
+
+    size_t bytes = (dll_path.size() + 1) * sizeof(wchar_t);
+    void* remote_mem = VirtualAllocEx(hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!remote_mem) {
+        err = "VirtualAllocEx failed (err=" + std::to_string(GetLastError()) + ")";
+        return false;
+    }
+
+    SIZE_T written = 0;
+    if (!WriteProcessMemory(hProcess, remote_mem, dll_path.c_str(), bytes, &written) || written != bytes) {
+        VirtualFreeEx(hProcess, remote_mem, 0, MEM_RELEASE);
+        err = "WriteProcessMemory failed (err=" + std::to_string(GetLastError()) + ")";
+        return false;
+    }
+
+    HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+    auto pLoadLib = reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(hK32, "LoadLibraryW"));
+    if (!pLoadLib) {
+        VirtualFreeEx(hProcess, remote_mem, 0, MEM_RELEASE);
+        err = "Failed to locate kernel32!LoadLibraryW";
+        return false;
+    }
+
+    HANDLE hThread = CreateRemoteThread(hProcess, nullptr, 0, pLoadLib, remote_mem, 0, nullptr);
+    if (!hThread) {
+        VirtualFreeEx(hProcess, remote_mem, 0, MEM_RELEASE);
+        err = "CreateRemoteThread failed (err=" + std::to_string(GetLastError()) + ")";
+        return false;
+    }
+
+    DWORD wait = WaitForSingleObject(hThread, 10000);
+    DWORD remote_mod = 0;
+    GetExitCodeThread(hThread, &remote_mod);
+    CloseHandle(hThread);
+    VirtualFreeEx(hProcess, remote_mem, 0, MEM_RELEASE);
+
+    if (wait != WAIT_OBJECT_0) {
+        err = "Timed out waiting for LoadLibraryW in target process.";
+        return false;
+    }
+    if (remote_mod == 0) {
+        err = "Remote LoadLibraryW returned NULL (failed to load runtime DLL).";
+        return false;
+    }
+    return true;
+}
+
+LaunchResult launch_and_inject(const LaunchOptions& opts) {
+    LaunchResult res;
+    auto info = inspect_binary(opts.exe_path);
+    if (!info.valid) {
+        res.message = "Invalid executable: " + wide_to_utf8(opts.exe_path);
+        return res;
+    }
+    if (info.is_excluded) {
+        res.message = "Target process is on the safety exclusion list.";
+        return res;
+    }
+
+    std::wstring rt_dir = opts.runtime_dir.empty() ? get_module_dir_w() : opts.runtime_dir;
+
+    // Cross-bitness routing: delegate to fr_inject32.exe or fr_inject64.exe
+    constexpr int kSelfBits = static_cast<int>(sizeof(void*) * 8);
+    if (info.bits != kSelfBits && (info.bits == 32 || info.bits == 64)) {
+        std::wstring helper = rt_dir + (info.bits == 32 ? L"\\fr_inject32.exe" : L"\\fr_inject64.exe");
+        if (!file_exists_w(helper)) {
+            res.message = "Cross-bitness helper not found: " + wide_to_utf8(helper);
+            return res;
+        }
+        set_optional_env_vars(opts);
+        std::wstring cmd = L"\"" + helper + L"\"";
+        if (opts.ifeo_mode) cmd += L" --ifeo";
+        if (opts.wait_for_exit) cmd += L" --wait";
+        cmd += L" --runtime-dir \"" + rt_dir + L"\" -- \"" + opts.exe_path + L"\"";
+        if (!opts.arguments.empty()) cmd += L" " + opts.arguments;
+
+        STARTUPINFOW si = {};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi = {};
+        std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+        cmd_buf.push_back(L'\0');
+        if (!CreateProcessW(helper.c_str(), cmd_buf.data(), nullptr, nullptr, FALSE,
+                            0, nullptr, opts.working_dir.empty() ? nullptr : opts.working_dir.c_str(),
+                            &si, &pi)) {
+            res.message = "Failed to spawn cross-bitness helper (err=" + std::to_string(GetLastError()) + ")";
+            return res;
+        }
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        res.ok = (code == 0);
+        res.exit_code = code;
+        res.message = res.ok ? "Launched via cross-bitness injector." : "Cross-bitness injector returned error.";
+        return res;
+    }
+
+    // Same-bitness suspended launch + injection
+    set_optional_env_vars(opts);
+    std::wstring dll_path = rt_dir + (info.bits == 64 ? L"\\fr_runtime64.dll" : L"\\fr_runtime32.dll");
+    std::wstring cmd = build_cmd_line(opts.exe_path, opts.arguments);
+    std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+    cmd_buf.push_back(L'\0');
+
+    std::wstring work_dir = opts.working_dir.empty() ? get_directory_w(opts.exe_path) : opts.working_dir;
+    DWORD flags = CREATE_SUSPENDED;
+    if (opts.ifeo_mode) {
+        // DEBUG_ONLY_THIS_PROCESS prevents the Windows loader from re-entering the IFEO Debugger!
+        flags |= DEBUG_ONLY_THIS_PROCESS;
+    }
+
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(opts.exe_path.c_str(), cmd_buf.data(), nullptr, nullptr, FALSE,
+                        flags, nullptr, work_dir.c_str(), &si, &pi)) {
+        res.message = "CreateProcessW failed (err=" + std::to_string(GetLastError()) + ")";
+        return res;
+    }
+
+    if (opts.ifeo_mode) {
+        // Detach debugger cleanly before remote thread injection so no debug events block WaitForSingleObject
+        DebugSetProcessKillOnExit(FALSE);
+        DebugActiveProcessStop(pi.dwProcessId);
+    }
+
+    std::string inj_err;
+    bool injected = inject_dll_into_process(pi.hProcess, dll_path, inj_err);
+    if (!injected) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        res.message = inj_err;
+        return res;
+    }
+
+    ResumeThread(pi.hThread);
+    res.ok = true;
+    res.pid = pi.dwProcessId;
+    res.message = "Launched and injected " + wide_to_utf8(get_filename_w(dll_path));
+
+    if (opts.wait_for_exit) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &res.exit_code);
+    }
+
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return res;
+}
+
+bool deploy_proxy_wrapper(const std::wstring& exe_path, const std::wstring& runtime_dir, std::string& msg) {
+    auto info = inspect_binary(exe_path);
+    if (!info.valid || (info.bits != 32 && info.bits != 64)) {
+        msg = "Target must be a valid 32-bit or 64-bit Win32 PE executable.";
+        return false;
+    }
+    if (info.is_system_protected || info.is_excluded) {
+        msg = "Refusing to wrap system-protected or excluded executable.";
+        return false;
+    }
+
+    std::wstring dst_dir = get_directory_w(exe_path);
+    std::wstring rt_name = (info.bits == 64) ? L"fr_runtime64.dll" : L"fr_runtime32.dll";
+    std::wstring proxy_src = runtime_dir + (info.bits == 64 ? L"\\proxy\\x64\\version.dll" : L"\\proxy\\x86\\version.dll");
+    std::wstring rt_src = runtime_dir + L"\\" + rt_name;
+
+    if (!file_exists_w(proxy_src)) {
+        msg = "Proxy DLL not found: " + wide_to_utf8(proxy_src);
+        return false;
+    }
+    if (!file_exists_w(rt_src)) {
+        msg = "Runtime DLL not found: " + wide_to_utf8(rt_src);
+        return false;
+    }
+
+    if (!CopyFileW(proxy_src.c_str(), (dst_dir + L"\\version.dll").c_str(), FALSE)) {
+        msg = "Failed to copy version.dll proxy to target directory.";
+        return false;
+    }
+    if (!CopyFileW(rt_src.c_str(), (dst_dir + L"\\" + rt_name).c_str(), FALSE)) {
+        msg = "Failed to copy runtime DLL to target directory.";
+        return false;
+    }
+
+    std::wstring cfg_path = dst_dir + L"\\fastredirect.json";
+    if (!file_exists_w(cfg_path)) {
+        GlobalConfig def_cfg;
+        def_cfg.save_to_file(cfg_path);
+    }
+
+    msg = "Deployed drop-in version.dll proxy + " + wide_to_utf8(rt_name) + " beside target EXE.";
+    return true;
+}
+
+bool remove_proxy_wrapper(const std::wstring& exe_path, std::string& msg) {
+    std::wstring dst_dir = get_directory_w(exe_path);
+    bool removed_any = false;
+    if (DeleteFileW((dst_dir + L"\\version.dll").c_str())) removed_any = true;
+    if (DeleteFileW((dst_dir + L"\\fr_runtime32.dll").c_str())) removed_any = true;
+    if (DeleteFileW((dst_dir + L"\\fr_runtime64.dll").c_str())) removed_any = true;
+    msg = removed_any ? "Removed drop-in proxy wrapper files." : "No proxy wrapper files found beside target EXE.";
+    return removed_any;
+}
+
+namespace {
+const wchar_t* kIfeoRoot = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options";
+}
+
+bool ifeo_register(const std::wstring& exe_name, const std::wstring& launcher_exe_path, std::string& msg) {
+    std::wstring fname = get_filename_w(exe_name);
+    if (is_process_excluded(fname)) {
+        msg = "Refusing to register IFEO for excluded/system process.";
+        return false;
+    }
+    std::wstring subkey = std::wstring(kIfeoRoot) + L"\\" + fname;
+    HKEY hkey = nullptr;
+    LONG rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, subkey.c_str(), 0, nullptr, 0,
+                              KEY_SET_VALUE, nullptr, &hkey, nullptr);
+    if (rc != ERROR_SUCCESS) {
+        msg = "RegCreateKeyExW failed (err=" + std::to_string(rc) + "). Run as Administrator for IFEO.";
+        return false;
+    }
+    std::wstring val = L"\"" + launcher_exe_path + L"\" --ifeo-launch";
+    rc = RegSetValueExW(hkey, L"Debugger", 0, REG_SZ,
+                        reinterpret_cast<const BYTE*>(val.c_str()),
+                        static_cast<DWORD>((val.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(hkey);
+    if (rc != ERROR_SUCCESS) {
+        msg = "RegSetValueExW failed (err=" + std::to_string(rc) + ").";
+        return false;
+    }
+    msg = "Registered IFEO Debugger for " + wide_to_utf8(fname);
+    return true;
+}
+
+bool ifeo_unregister(const std::wstring& exe_name, std::string& msg) {
+    std::wstring fname = get_filename_w(exe_name);
+    std::wstring subkey = std::wstring(kIfeoRoot) + L"\\" + fname;
+    HKEY hkey = nullptr;
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.c_str(), 0, KEY_SET_VALUE, &hkey);
+    if (rc != ERROR_SUCCESS) {
+        msg = "IFEO key not found or access denied.";
+        return false;
+    }
+    rc = RegDeleteValueW(hkey, L"Debugger");
+    RegCloseKey(hkey);
+    if (rc != ERROR_SUCCESS) {
+        msg = "Failed to delete IFEO Debugger value (err=" + std::to_string(rc) + ").";
+        return false;
+    }
+    msg = "Removed IFEO Debugger for " + wide_to_utf8(fname);
+    return true;
+}
+
+std::vector<std::wstring> ifeo_list_registered() {
+    std::vector<std::wstring> out;
+    HKEY root = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kIfeoRoot, 0, KEY_READ, &root) != ERROR_SUCCESS) {
+        return out;
+    }
+    wchar_t name[256];
+    DWORD idx = 0;
+    while (true) {
+        DWORD nlen = 256;
+        if (RegEnumKeyExW(root, idx++, name, &nlen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+            break;
+        }
+        HKEY sub = nullptr;
+        if (RegOpenKeyExW(root, name, 0, KEY_READ, &sub) == ERROR_SUCCESS) {
+            wchar_t val[MAX_PATH * 2] = {};
+            DWORD type = 0, sz = sizeof(val);
+            if (RegQueryValueExW(sub, L"Debugger", nullptr, &type, reinterpret_cast<BYTE*>(val), &sz) == ERROR_SUCCESS &&
+                type == REG_SZ) {
+                std::wstring s(val);
+                if (to_lower_w(s).find(L"fastredirect") != std::wstring::npos) {
+                    out.push_back(name);
+                }
+            }
+            RegCloseKey(sub);
+        }
+    }
+    RegCloseKey(root);
+    return out;
+}
+
+} // namespace fr

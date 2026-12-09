@@ -1,0 +1,61 @@
+param(
+    [ValidateSet("all", "x64", "x86")]
+    [string]$Arch = "all",
+    [string]$BuildType = "Release"
+)
+
+$ErrorActionPreference = "Stop"
+$env:PATH = "C:\tools\w64devkit\bin;$env:PATH"
+$root = $PSScriptRoot
+
+function Build-One([string]$a, [string]$toolchain) {
+    $bdir = Join-Path $root "build\$a"
+    Write-Host "=== Configuring $a ($BuildType) ===" -ForegroundColor Cyan
+    cmake -S $root -B $bdir -G Ninja `
+        -DCMAKE_TOOLCHAIN_FILE="$toolchain" `
+        -DCMAKE_BUILD_TYPE="$BuildType"
+    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed for $a" }
+
+    Write-Host "=== Building $a ===" -ForegroundColor Cyan
+    cmake --build $bdir
+    if ($LASTEXITCODE -ne 0) { throw "Build failed for $a" }
+}
+
+if ($Arch -eq "all" -or $Arch -eq "x64") {
+    Build-One "x64" (Join-Path $root "cmake\toolchain-mingw64.cmake")
+}
+if ($Arch -eq "all" -or $Arch -eq "x86") {
+    Build-One "x86" (Join-Path $root "cmake\toolchain-mingw32.cmake")
+}
+
+# Stage unified dist/ bundle containing both x64 and x86 runtimes, proxies, injectors, CLI, GUI & samples
+$dist = Join-Path $root "dist"
+New-Item -ItemType Directory -Force -Path "$dist\proxy\x64","$dist\proxy\x86","$dist\samples" | Out-Null
+
+if (Test-Path "$root\build\x64\fastredirect.exe") {
+    Copy-Item "$root\build\x64\fastredirect.exe" "$dist\" -Force
+    Copy-Item "$root\build\x64\fastredirect_ui.exe" "$dist\" -Force
+    Copy-Item "$root\build\x64\fr_runtime64.dll" "$dist\" -Force
+    Copy-Item "$root\build\x64\fr_inject64.exe" "$dist\" -Force
+    Copy-Item "$root\build\x64\proxy\version.dll" "$dist\proxy\x64\" -Force
+    Copy-Item "$root\build\x64\legacy_gdi_app64.exe" "$dist\samples\" -Force
+    Copy-Item "$root\build\x64\hardcoded_white_app64.exe" "$dist\samples\" -Force
+    Copy-Item "$root\build\x64\legacy_console_app64.exe" "$dist\samples\" -Force
+}
+
+if (Test-Path "$root\build\x86\fastredirect32.exe") {
+    Copy-Item "$root\build\x86\fastredirect32.exe" "$dist\" -Force
+    Copy-Item "$root\build\x86\fastredirect_ui32.exe" "$dist\" -Force
+    Copy-Item "$root\build\x86\fr_runtime32.dll" "$dist\" -Force
+    Copy-Item "$root\build\x86\fr_inject32.exe" "$dist\" -Force
+    Copy-Item "$root\build\x86\proxy\version.dll" "$dist\proxy\x86\" -Force
+    Copy-Item "$root\build\x86\legacy_gdi_app32.exe" "$dist\samples\" -Force
+    Copy-Item "$root\build\x86\hardcoded_white_app32.exe" "$dist\samples\" -Force
+    Copy-Item "$root\build\x86\legacy_console_app32.exe" "$dist\samples\" -Force
+}
+
+if (Test-Path "$dist\fastredirect.exe") {
+    & "$dist\fastredirect.exe" init-config "$dist\fastredirect.json" | Out-Null
+}
+
+Write-Host "=== Build and dist/ staging completed successfully ===" -ForegroundColor Green
