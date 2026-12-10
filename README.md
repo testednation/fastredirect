@@ -46,9 +46,18 @@ Every post-XP API (`dwmapi`, `uxtheme` ordinals, `shcore`, `d3d11`, `dxgi`, `d2d
 
 ---
 
+## Download & Install
+
+Prebuilt releases are published on the [GitLab Releases](https://gitlab.com/ibay770/fastredirect/-/releases) page:
+
+- **Unified Windows Installer (`FastRedirect-Setup-v1.0.0.exe`)** — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies on 64-bit Windows, with optional Desktop shortcut, CLI `PATH` registration, and `"Launch with FastRedirect"` Explorer right-click menu for `.exe` files.
+- **Portable ZIP (`FastRedirect-Portable-v1.0.0.zip`)** — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`), compatible with **Windows XP SP3 through Windows 11**.
+
+---
+
 ## Building from Source
 
-Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **Ninja** (e.g. `w64devkit`).
+Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **Ninja** (e.g. `w64devkit`). Building the installer also uses **Inno Setup 6 or 7** (`ISCC.exe`).
 
 ```powershell
 # Build both x64 (subsystem 5.02) and x86 (subsystem 5.01) and stage into dist/
@@ -56,6 +65,9 @@ Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **N
 
 # Run full unit test suite, XP ABI static import audit, and live GPU E2E tests
 .\tests\verify_all.ps1
+
+# Build Inno Setup unified installer + Portable ZIP + SHA256SUMS.txt into release/
+.\scripts\package_release.ps1 -Version 1.0.0
 ```
 
 Staged binaries in `dist/`:

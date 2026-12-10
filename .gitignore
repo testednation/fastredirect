@@ -1,6 +1,7 @@
 # Build and staging outputs
 build/
 dist/
+release/
 
 # Visual Studio / CMake / IDE
 .vs/
