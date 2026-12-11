@@ -11,6 +11,7 @@ bool set_optional_env_vars(const LaunchOptions& opts) {
     if (!opts.env_backdrop.empty()) SetEnvironmentVariableA("FR_BACKDROP", opts.env_backdrop.c_str());
     if (!opts.env_smart_dark.empty()) SetEnvironmentVariableA("FR_SMART_DARK", opts.env_smart_dark.c_str());
     if (opts.env_force_xp_chrome) SetEnvironmentVariableA("FR_FORCE_XP_CHROME", "1");
+    if (opts.env_show_hud) SetEnvironmentVariableA("FR_HUD", "1");
     return true;
 }
 

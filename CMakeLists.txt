@@ -74,10 +74,12 @@ add_library(fr_common STATIC
 fr_apply_xp_flags(fr_common FALSE)
 target_link_libraries(fr_common PUBLIC kernel32 user32 advapi32)
 
-# PE inspector, scanner, and static PE patcher
+# PE inspector, scanner, UltraFind MFT/parallel indexer, UltraSearch query engine, and static PE patcher
 add_library(fr_pe STATIC
     src/pe/pe_inspector.cpp
     src/pe/pe_patcher.cpp
+    src/search/ultrafind.cpp
+    src/search/ultrasearch.cpp
 )
 fr_apply_xp_flags(fr_pe FALSE)
 target_link_libraries(fr_pe PUBLIC fr_common)

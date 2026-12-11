@@ -5,6 +5,8 @@
 #include "fastredirect/os_loader.h"
 #include "fastredirect/pe_inspector.h"
 #include "fastredirect/pe_patcher.h"
+#include "fastredirect/ultrafind.h"
+#include "fastredirect/ultrasearch.h"
 #include <MinHook.h>
 #include <cstdio>
 
@@ -170,6 +172,39 @@ int main() {
     fr::read_file_bytes(patch_copy, restored_bytes);
     CHECK(restored_bytes == orig_bytes, "Unpatched PE matches original bytes 100%");
     DeleteFileW(patch_copy.c_str());
+
+    // 7. UltraFind parallel scan + FRIDX001 binary cache + UltraSearch structured queries
+    {
+        fr::UltraFindOptions ufo;
+        ufo.min_score = 0;
+        fr::UltraFindStats uf_st;
+        auto found = fr::UltraFindEngine::scan_directory_parallel(self_dir, ufo, &uf_st);
+        CHECK(!found.empty(), "UltraFind parallel directory scan discovered binaries");
+
+        std::wstring idx_file = std::wstring(tmp_dir) + L"fr_test_ultrafind.idx";
+        DeleteFileW(idx_file.c_str());
+        CHECK(fr::UltraFindEngine::save_index(idx_file, found), "UltraFind saved FRIDX001 binary index");
+
+        std::vector<fr::UltraFindEntry> reloaded;
+        fr::UltraFindStats load_st;
+        CHECK(fr::UltraFindEngine::load_index(idx_file, reloaded, &load_st), "UltraFind loaded FRIDX001 binary index");
+        CHECK(reloaded.size() == found.size(), "Reloaded UltraFind index entry count matches");
+        DeleteFileW(idx_file.c_str());
+
+        auto q_legacy = fr::UltraSearchEngine::query(reloaded, "kind:legacy score>=70 imports:gdi32 -signed");
+        CHECK(!q_legacy.matched_indices.empty(), "UltraSearch matched kind:legacy score>=70 imports:gdi32 -signed");
+
+        auto q_con = fr::UltraSearchEngine::query(reloaded, "kind:console *console*");
+        CHECK(!q_con.matched_indices.empty(), "UltraSearch matched kind:console wildcard query");
+
+        auto q_impossible = fr::UltraSearchEngine::query(reloaded, "bits:16 kind:modern");
+        CHECK(q_impossible.matched_indices.empty(), "UltraSearch returned 0 for contradictory filter");
+
+        fr::UltraFindStats proc_st;
+        auto running = fr::UltraFindEngine::scan_running_processes(&proc_st);
+        CHECK(proc_st.total_records > 0, "UltraFind enumerated live running processes");
+        (void)running;
+    }
 
     std::printf("Total failures: %d\n", g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -114,6 +114,16 @@ $env:FR_LOG_FILE = ""
 & "$dist\fastredirect.exe" console "$dist\samples\legacy_console_app32.exe" --auto-exit-ms=900
 Assert-True ($LASTEXITCODE -eq 0) "Legacy Console GPU Renderer ran and exited cleanly"
 
+Write-Host "`n=== 10. Live E2E: UltraFind + UltraSearch CLI & Index Cache ===" -ForegroundColor Cyan
+$ufIdx = Join-Path $tmp "test_uf.idx"
+& "$dist\fastredirect.exe" ultrafind "$dist\samples" --index "$ufIdx"
+Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path $ufIdx)) "CLI ultrafind scanned and saved FRIDX001 index"
+$usOut = & "$dist\fastredirect.exe" ultrasearch "kind:legacy bits:32 score>=70 -signed" --index "$ufIdx" | Out-String
+Write-Host $usOut
+Assert-True ($LASTEXITCODE -eq 0 -and $usOut -match "legacy_gdi_app32\.exe") "CLI ultrasearch matched structured legacy query"
+$ufRun = & "$dist\fastredirect.exe" ultrafind --running --no-save | Out-String
+Assert-True ($LASTEXITCODE -eq 0 -and $ufRun -match "Running Processes") "CLI ultrafind --running enumerated live processes"
+
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 Write-Host "`n=== Verification Summary: $fails failure(s) ===" -ForegroundColor $(if ($fails -eq 0) { "Green" } else { "Red" })
 exit $fails

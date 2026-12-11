@@ -6,6 +6,8 @@
 #include "fastredirect/os_loader.h"
 #include "fastredirect/pe_inspector.h"
 #include "fastredirect/pe_patcher.h"
+#include "fastredirect/ultrafind.h"
+#include "fastredirect/ultrasearch.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -21,10 +23,12 @@ void print_usage() {
         "  fastredirect info\n"
         "  fastredirect inspect <exe> [--json]\n"
         "  fastredirect scan <dir | --installed> [--min-score N] [--max-depth N] [--json]\n"
+        "  fastredirect ultrafind [C:\\ | --all-drives | --running | <dir>] [--min-score N] [--index FILE] [--no-save] [--json]\n"
+        "  fastredirect ultrasearch \"<query>\" [--index FILE] [--limit N] [--json]\n"
         "  fastredirect launch <exe> [args...] [--backend auto|dcomp|d2d7|d3d9|gdi_only]\n"
         "               [--backdrop mica|mica_alt|acrylic|dark_solid|none]\n"
         "               [--smart-dark off|chrome_only|syscolor_only|syscolor_and_shader]\n"
-        "               [--force-xp-chrome] [--wait]\n"
+        "               [--force-xp-chrome] [--hud] [--wait]\n"
         "  fastredirect console <exe> [args...] [--backend ...] [--auto-exit-ms N]\n"
         "  fastredirect wrap <exe>       (deploy drop-in version.dll proxy + runtime DLL)\n"
         "  fastredirect unwrap <exe>     (remove drop-in proxy files)\n"
@@ -164,6 +168,8 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
             opts.env_smart_dark = fr::wide_to_utf8(argv[++i]);
         } else if (a == L"--force-xp-chrome") {
             opts.env_force_xp_chrome = true;
+        } else if (a == L"--hud") {
+            opts.env_show_hud = true;
         } else if (a == L"--wait") {
             opts.wait_for_exit = true;
         } else {
@@ -198,6 +204,137 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
     }
     if (!lr.ok) return 1;
     return opts.wait_for_exit ? static_cast<int>(lr.exit_code) : 0;
+}
+
+int cmd_ultrafind(int argc, wchar_t** argv) {
+    std::wstring target = L"C:\\";
+    bool target_set = false;
+    bool all_drives = false;
+    bool running = false;
+    bool save_idx = true;
+    bool as_json = false;
+    std::wstring idx_path = fr::UltraFindEngine::default_index_path();
+    fr::UltraFindOptions opts;
+
+    for (int i = 2; i < argc; ++i) {
+        std::wstring a = argv[i];
+        if (a == L"--all-drives") all_drives = true;
+        else if (a == L"--running") running = true;
+        else if (a == L"--no-save") save_idx = false;
+        else if (a == L"--json") as_json = true;
+        else if (a == L"--min-score" && i + 1 < argc) opts.min_score = _wtoi(argv[++i]);
+        else if (a == L"--max-depth" && i + 1 < argc) opts.max_depth = _wtoi(argv[++i]);
+        else if (a == L"--index" && i + 1 < argc) idx_path = argv[++i];
+        else if (!target_set && a.rfind(L"--", 0) != 0) { target = a; target_set = true; }
+    }
+
+    fr::UltraFindStats st;
+    std::vector<fr::UltraFindEntry> entries;
+    if (running) {
+        entries = fr::UltraFindEngine::scan_running_processes(&st);
+    } else if (all_drives) {
+        entries = fr::UltraFindEngine::scan_all_fixed_drives(opts, &st);
+    } else {
+        entries = fr::UltraFindEngine::scan_volume(target, opts, &st);
+    }
+
+    if (save_idx && !entries.empty()) {
+        fr::UltraFindEngine::save_index(idx_path, entries);
+    }
+
+    if (as_json) {
+        fr::Json root = fr::Json::object();
+        root["method"] = st.method;
+        root["used_mft"] = st.used_mft;
+        root["total_records"] = static_cast<int64_t>(st.total_records);
+        root["exes_found"] = static_cast<int64_t>(st.exes_found);
+        root["exes_indexed"] = static_cast<int64_t>(st.exes_indexed);
+        root["elapsed_ms"] = st.elapsed_ms;
+        root["index_path"] = fr::wide_to_utf8(idx_path);
+        fr::Json arr = fr::Json::array();
+        for (const auto& e : entries) arr.push_back(e.info.to_json());
+        root["results"] = std::move(arr);
+        std::printf("%s\n", root.dump(2).c_str());
+        return 0;
+    }
+
+    std::printf("UltraFind [%s] scanned %llu records -> %zu indexed in %.1f ms\n",
+                st.method.c_str(), static_cast<unsigned long long>(st.total_records),
+                entries.size(), st.elapsed_ms);
+    if (save_idx && !entries.empty()) {
+        std::printf("Index saved: %s\n", fr::wide_to_utf8(idx_path).c_str());
+    }
+    std::printf("%-5s %-17s %-4s %-8s %s\n", "SCORE", "TYPE", "BITS", "STATUS", "PATH");
+    std::printf("--------------------------------------------------------------------------------\n");
+    size_t shown = entries.size() > 50 ? 50 : entries.size();
+    for (size_t i = 0; i < shown; ++i) {
+        const auto& r = entries[i].info;
+        const char* status = r.is_already_patched ? "PATCHED"
+                           : r.has_proxy_deployed ? "WRAPPED"
+                           : r.is_signed ? "SIGNED" : "CLEAN";
+        std::printf("%-5d %-17s %-4d %-8s %s\n",
+                    r.legacy_score, fr::to_string(r.kind), r.bits, status,
+                    fr::wide_to_utf8(r.path).c_str());
+    }
+    if (entries.size() > shown) {
+        std::printf("... and %zu more (use 'fastredirect ultrasearch \"<query>\"' to filter)\n",
+                    entries.size() - shown);
+    }
+    return 0;
+}
+
+int cmd_ultrasearch(int argc, wchar_t** argv) {
+    std::wstring query_w;
+    std::wstring idx_path = fr::UltraFindEngine::default_index_path();
+    size_t limit = 100;
+    bool as_json = false;
+
+    for (int i = 2; i < argc; ++i) {
+        std::wstring a = argv[i];
+        if (a == L"--index" && i + 1 < argc) idx_path = argv[++i];
+        else if (a == L"--limit" && i + 1 < argc) limit = static_cast<size_t>(_wtoi(argv[++i]));
+        else if (a == L"--json") as_json = true;
+        else {
+            if (!query_w.empty()) query_w += L" ";
+            query_w += a;
+        }
+    }
+
+    std::vector<fr::UltraFindEntry> entries;
+    fr::UltraFindStats load_st;
+    if (!fr::UltraFindEngine::load_index(idx_path, entries, &load_st)) {
+        std::fprintf(stderr, "Index not found at %s. Run 'fastredirect ultrafind C:\\' first.\n",
+                     fr::wide_to_utf8(idx_path).c_str());
+        return 1;
+    }
+
+    auto res = fr::UltraSearchEngine::query(entries, fr::wide_to_utf8(query_w), limit);
+    if (as_json) {
+        fr::Json root = fr::Json::object();
+        root["query"] = fr::wide_to_utf8(query_w);
+        root["elapsed_ms"] = res.elapsed_ms;
+        root["total_indexed"] = static_cast<int64_t>(res.total_scanned);
+        fr::Json arr = fr::Json::array();
+        for (size_t idx : res.matched_indices) arr.push_back(entries[idx].info.to_json());
+        root["matches"] = std::move(arr);
+        std::printf("%s\n", root.dump(2).c_str());
+        return 0;
+    }
+
+    std::printf("UltraSearch: %zu match(es) across %zu indexed apps in %.3f ms (index loaded in %.1f ms)\n",
+                res.matched_indices.size(), res.total_scanned, res.elapsed_ms, load_st.elapsed_ms);
+    std::printf("%-5s %-17s %-4s %-8s %s\n", "SCORE", "TYPE", "BITS", "STATUS", "PATH");
+    std::printf("--------------------------------------------------------------------------------\n");
+    for (size_t idx : res.matched_indices) {
+        const auto& r = entries[idx].info;
+        const char* status = r.is_already_patched ? "PATCHED"
+                           : r.has_proxy_deployed ? "WRAPPED"
+                           : r.is_signed ? "SIGNED" : "CLEAN";
+        std::printf("%-5d %-17s %-4d %-8s %s\n",
+                    r.legacy_score, fr::to_string(r.kind), r.bits, status,
+                    fr::wide_to_utf8(r.path).c_str());
+    }
+    return 0;
 }
 
 int cmd_console(int argc, wchar_t** argv) {
@@ -244,6 +381,8 @@ int wmain(int argc, wchar_t** argv) {
     if (cmd == L"info") return cmd_info();
     if (cmd == L"inspect") return cmd_inspect(argc, argv);
     if (cmd == L"scan") return cmd_scan(argc, argv);
+    if (cmd == L"ultrafind" || cmd == L"ufind") return cmd_ultrafind(argc, argv);
+    if (cmd == L"ultrasearch" || cmd == L"usearch" || cmd == L"search") return cmd_ultrasearch(argc, argv);
     if (cmd == L"launch") return cmd_launch(argc, argv, false);
     if (cmd == L"--ifeo-launch") return cmd_launch(argc, argv, true);
     if (cmd == L"console") return cmd_console(argc, argv);

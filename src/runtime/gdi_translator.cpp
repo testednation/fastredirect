@@ -133,6 +133,21 @@ void GdiTranslator::on_end_paint(HWND hwnd, const PAINTSTRUCT&) {
     ctx.in_paint = false;
 
     if (ctx.backend) {
+        if (profile_.show_hud && ctx.phys_w > 220 && ctx.phys_h > 40) {
+            int lw = static_cast<int>(ctx.phys_w / (ctx.dpi_scale > 0.1f ? ctx.dpi_scale : 1.0f));
+            RECT pill = {lw - 235, 6, lw - 6, 28};
+            ctx.backend->draw_rect(pill, RGB(18, 22, 30), true, RGB(56, 189, 248), 1.0f, 5.0f, 5.0f);
+            wchar_t hud[128];
+            swprintf(hud, 128, L"FR | %hs | %.2fx | F#%llu",
+                     ctx.backend->name(), static_cast<double>(ctx.dpi_scale),
+                     static_cast<unsigned long long>(ctx.frame_count + 1));
+            LOGFONTW lf = {};
+            lf.lfHeight = -11;
+            lf.lfWeight = FW_SEMIBOLD;
+            wcscpy(lf.lfFaceName, L"Segoe UI");
+            ctx.backend->draw_text(hud, wcslen(hud), pill, RGB(230, 242, 255),
+                                   lf, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
         if (profile_.smart_dark == SmartDarkMode::SysColorAndShader) {
             ctx.backend->apply_smart_dark_pass(profile_);
         }

@@ -29,6 +29,9 @@
   3. **Drop-in Proxy DLL Wrapper** (`fastredirect wrap` / `unwrap`) deploying a forwarding `version.dll` + runtime DLL beside the target `.exe`.
   4. **Static PE Patcher** (`fastredirect patch` / `unpatch`) appending a `.fredir` import section (`fr_runtimeXX.dll` ordinal `#1`), updating `RT_MANIFEST` for ComCtl32 v6 + Per-Monitor V2 DPI, recalculating PE checksums, guarding signed/system binaries, and keeping atomic `.exe.bak` backups.
 - **Legacy Console GPU Renderer & 16-bit DOS/Win16 Delegation**: Renders Win32 console streams in a modern GPU window with ANSI color support and delegates 16-bit `MZ` (DOS) / `NE` (Win16) binaries to DOSBox-X / otvdm on 64-bit Windows (styling their host windows) or native NTVDM on 32-bit XP.
+- **UltraFind (NTFS MFT + Parallel Multi-Threaded Drive Indexer)**: Enumerates whole NTFS volumes directly via `FSCTL_ENUM_USN_DATA` (`MFT_ENUM_DATA_V0`, compatible from XP through Win11) with automatic multi-threaded Win32 directory fallback, live running-process discovery (`--running`), and a fast `FRIDX001` binary index cache.
+- **UltraSearch (Everything-Style Instant Query Engine)**: Sub-millisecond structured search across indexed apps supporting multi-term AND, wildcards (`*`, `?`), `-negation`, `|` OR values, `bits:16|32|64`, `kind:dos16|win16|console|legacy|modern`, `score>=70`, `size>100k`, `imports:gdi32|ddraw|msvbvm60`, `status:patched|wrapped|signed|clean`, `manifest:nodpi|nocomctl`, `path:`, and 8 built-in presets.
+- **Live GPU HUD Overlay (`--hud` / `FR_HUD=1`)**: Optional corner overlay displaying the active GPU backend, DPI scale, and frame counter.
 
 ---
 
@@ -50,8 +53,8 @@ Every post-XP API (`dwmapi`, `uxtheme` ordinals, `shcore`, `d3d11`, `dxgi`, `d2d
 
 Prebuilt releases are published on the [GitLab Releases](https://gitlab.com/ibay770/fastredirect/-/releases) page:
 
-- **Unified Windows Installer (`FastRedirect-Setup-v1.0.0.exe`)** — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies on 64-bit Windows, with optional Desktop shortcut, CLI `PATH` registration, and `"Launch with FastRedirect"` Explorer right-click menu for `.exe` files.
-- **Portable ZIP (`FastRedirect-Portable-v1.0.0.zip`)** — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`), compatible with **Windows XP SP3 through Windows 11**.
+- **Unified Windows Installer (`FastRedirect-Setup-v1.1.0.exe`)** — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies on 64-bit Windows, with optional Desktop shortcut, CLI `PATH` registration, and `"Launch with FastRedirect"` Explorer right-click menu for `.exe` files.
+- **Portable ZIP (`FastRedirect-Portable-v1.1.0.zip`)** — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`), compatible with **Windows XP SP3 through Windows 11**.
 
 ---
 
@@ -92,11 +95,19 @@ Staged binaries in `dist/`:
 .\dist\fastredirect.exe scan "C:\LegacyApps"
 .\dist\fastredirect.exe scan --installed --json
 
+# UltraFind: whole-drive NTFS MFT (or parallel fallback) indexing + running processes
+.\dist\fastredirect.exe ultrafind C:\
+.\dist\fastredirect.exe ultrafind --running
+
+# UltraSearch: sub-millisecond structured query against the cached UltraFind index
+.\dist\fastredirect.exe ultrasearch "kind:legacy bits:32 score>=70 imports:gdi32 -signed"
+.\dist\fastredirect.exe ultrasearch "imports:msvbvm60|mfc42|ddraw" --json
+
 # Inspect a single binary (PE32/PE32+/MZ/NE headers, manifest, imports, legacy score)
 .\dist\fastredirect.exe inspect .\dist\samples\legacy_gdi_app32.exe
 
-# Launch a legacy app with modern GPU rendering & Win11 Mica styling
-.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --backend dcomp --backdrop mica
+# Launch a legacy app with modern GPU rendering, Win11 Mica styling & optional live GPU HUD
+.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --backend dcomp --backdrop mica --hud
 
 # Force the XP Direct3D 9 backend + custom dark non-client chrome on any OS
 .\dist\fastredirect.exe launch .\dist\samples\hardcoded_white_app32.exe --backend d3d9 --force-xp-chrome
@@ -121,7 +132,8 @@ Staged binaries in `dist/`:
 ### Native Win32 GUI Manager (`FastRedirect Studio`)
 
 <p align="center">
-  <img src="assets/gui_preview.png" alt="FastRedirect Studio GUI" width="820" />
+  <img src="assets/gui_preview.png" alt="FastRedirect Studio GUI" width="820" /><br/>
+  <img src="assets/ultrasearch_preview.png" alt="FastRedirect Studio — UltraFind & UltraSearch" width="820" />
 </p>
 
 Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Windows/XP) to scan folders or installed apps asynchronously, drag-and-drop legacy `.exe` files, inspect PE/MZ/NE headers and legacy scores live, edit `fastredirect.json` profiles, manage IFEO auto-hooks, and launch, wrap, or patch with one click.
