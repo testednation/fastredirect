@@ -54,10 +54,10 @@ Every post-XP API (`dwmapi`, `uxtheme` ordinals, `shcore`, `d3d11`, `dxgi`, `d2d
 
 ## Download & Install
 
-Prebuilt releases are published on the [GitLab Releases](https://gitlab.com/ibay770/fastredirect/-/releases) page:
+Prebuilt releases are published on the [GitLab Releases](https://gitlab.com/ibay770/fastredirect/-/releases) page (latest **v1.2.0** direct downloads):
 
-- **Unified Windows Installer (`FastRedirect-Setup-v1.2.0.exe`)** — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies on 64-bit Windows, with optional Desktop shortcut, CLI `PATH` registration, and `"Launch with FastRedirect"` Explorer right-click menu for `.exe` files.
-- **Portable ZIP (`FastRedirect-Portable-v1.2.0.zip`)** — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`), compatible with **Windows XP SP3 through Windows 11**.
+- **Unified Windows Installer (`FastRedirect-Setup-v1.2.0.exe`, 3.53 MB)** — [Direct Download](https://gitlab.com/-/project/90107512/uploads/f32b57a9913c832cb022d46150f35a40/FastRedirect-Setup-v1.2.0.exe) (SHA-256: `5929dc27cab903b8ccc45cb26befb5fd9f639dac26045095420ccc90de597914`) — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies on 64-bit Windows, with optional Desktop shortcut, CLI `PATH` registration, and `"Launch with FastRedirect"` Explorer right-click menu for `.exe` files.
+- **Portable ZIP (`FastRedirect-Portable-v1.2.0.zip`, 3.83 MB)** — [Direct Download](https://gitlab.com/-/project/90107512/uploads/7a2b1497c93d7c95f2c3cf32976b150d/FastRedirect-Portable-v1.2.0.zip) (SHA-256: `2e1b4375d6f211f6f3f55a0f643e6e98c61d8adf81d603ce2d83f763ce427bda`) — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`), compatible with **Windows XP SP3 through Windows 11**.
 
 ---
 
