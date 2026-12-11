@@ -53,6 +53,7 @@ struct AppProfile {
     bool directwrite_text = true;
     bool vsync = true;
     bool show_hud = false;
+    bool auto_framework_presets = true;
     float smart_dark_strength = 0.85f;
     float smart_dark_threshold = 0.72f;
     bool mica_client_bleed = false;

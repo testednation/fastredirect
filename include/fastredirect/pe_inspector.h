@@ -16,10 +16,22 @@ enum class BinaryKind {
     Win32Modern
 };
 
+enum class LegacyFramework {
+    None = 0,
+    VisualBasic,   // msvbvm60.dll / msvbvm50.dll
+    MfcClassic,    // mfc42.dll / mfc71.dll / mfc80-140
+    DirectDraw,    // ddraw.dll / d3d8.dll / d3dim.dll
+    DelphiVcl,     // borlndmm.dll / vcl*.bpl / rtl*.bpl
+    LegacyQt,      // qtcore4.dll / qtgui4.dll / qt5widgets.dll
+    TclTk,         // tcl8*.dll / tk8*.dll
+    DotNetWinForms // mscoree.dll
+};
+
 struct PeInspectionResult {
     std::wstring path;
     bool valid = false;
     BinaryKind kind = BinaryKind::Unknown;
+    LegacyFramework framework = LegacyFramework::None;
     int bits = 0; // 16, 32, or 64
     uint16_t machine = 0;
     uint16_t subsystem = 0;
@@ -49,6 +61,8 @@ struct PeInspectionResult {
 };
 
 const char* to_string(BinaryKind k);
+const char* to_string(LegacyFramework f);
+LegacyFramework detect_framework_from_imports(const std::vector<std::string>& imports);
 
 // Inspect any MZ/NE/PE32/PE32+ file on disk without executing it
 PeInspectionResult inspect_binary(const std::wstring& path);

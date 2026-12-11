@@ -204,6 +204,26 @@ int main() {
         auto running = fr::UltraFindEngine::scan_running_processes(&proc_st);
         CHECK(proc_st.total_records > 0, "UltraFind enumerated live running processes");
         (void)running;
+
+        // 8. Curated Framework Detection & framework: UltraSearch filter
+        CHECK(fr::detect_framework_from_imports({"KERNEL32.dll", "MSVBVM60.DLL"}) == fr::LegacyFramework::VisualBasic,
+              "Detected Visual Basic 6 framework from MSVBVM60.DLL");
+        CHECK(fr::detect_framework_from_imports({"KERNEL32.dll", "DDRAW.dll"}) == fr::LegacyFramework::DirectDraw,
+              "Detected DirectDraw framework from DDRAW.dll");
+        CHECK(fr::detect_framework_from_imports({"MFC42.DLL", "USER32.dll"}) == fr::LegacyFramework::MfcClassic,
+              "Detected Classic MFC framework from MFC42.DLL");
+        CHECK(fr::detect_framework_from_imports({"borlndmm.dll", "GDI32.dll"}) == fr::LegacyFramework::DelphiVcl,
+              "Detected Delphi/VCL framework from borlndmm.dll");
+
+        fr::UltraFindEntry vb_mock;
+        vb_mock.info.valid = true;
+        vb_mock.info.path = L"C:\\Old\\CalcVB6.exe";
+        vb_mock.info.framework = fr::LegacyFramework::VisualBasic;
+        vb_mock.lower_name = "calcvb6.exe";
+        vb_mock.lower_path = "c:\\old\\calcvb6.exe";
+        std::vector<fr::UltraFindEntry> mock_vec = {vb_mock};
+        auto q_fw = fr::UltraSearchEngine::query(mock_vec, "framework:vb6|ddraw");
+        CHECK(q_fw.matched_indices.size() == 1, "UltraSearch framework:vb6|ddraw filter matched");
     }
 
     std::printf("Total failures: %d\n", g_failures);

@@ -12,6 +12,7 @@ struct UltraFindEntry {
     PeInspectionResult info;
     uint64_t file_size = 0;
     uint64_t mtime_utc = 0; // FILETIME as 64-bit
+    DWORD running_pid = 0;  // Non-zero when discovered via scan_running_processes
     std::string lower_name;
     std::string lower_path;
 };

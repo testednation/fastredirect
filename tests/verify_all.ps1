@@ -124,6 +124,27 @@ Assert-True ($LASTEXITCODE -eq 0 -and $usOut -match "legacy_gdi_app32\.exe") "CL
 $ufRun = & "$dist\fastredirect.exe" ultrafind --running --no-save | Out-String
 Assert-True ($LASTEXITCODE -eq 0 -and $ufRun -match "Running Processes") "CLI ultrafind --running enumerated live processes"
 
+Write-Host "`n=== 11. Live E2E: Cross-Bitness Hot-Attach to Already-Running 32-bit App ===" -ForegroundColor Cyan
+$logHot = Join-Path $tmp "test_hotattach32.log"
+$env:FR_LOG_FILE = $logHot
+$env:FR_BACKEND = "auto"
+$env:FR_FORCE_XP_CHROME = ""
+$liveProc = Start-Process -FilePath "$dist\samples\legacy_gdi_app32.exe" -ArgumentList "--auto-exit-ms=2200" -PassThru
+Start-Sleep -Milliseconds 450
+& "$dist\fastredirect.exe" attach $liveProc.Id
+$attachRc = $LASTEXITCODE
+$liveProc.WaitForExit()
+Assert-True ($attachRc -eq 0 -and $liveProc.ExitCode -eq 0) "Cross-bitness hot-attach to live 32-bit PID succeeded"
+$txtHot = if (Test-Path $logHot) { Get-Content $logHot -Raw } else { "" }
+Write-Host $txtHot
+Assert-True ($txtHot -match "Hot-attach retro-styled") "Hot-attach retro-styled already-open window(s)"
+Assert-True ($txtHot -match "First GPU frame presented") "Hot-attached live window upgraded to GPU frames"
+
+Write-Host "`n=== 12. Live E2E: Studio Tray Mode & Ctrl+Alt+F Hotkey ===" -ForegroundColor Cyan
+$env:FR_LOG_FILE = ""
+$trayProc = Start-Process -FilePath "$dist\fastredirect_ui.exe" -ArgumentList "--tray --auto-exit-ms=650" -PassThru -Wait
+Assert-True ($trayProc.ExitCode -eq 0) "FastRedirect Studio --tray mode started and exited cleanly"
+
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 Write-Host "`n=== Verification Summary: $fails failure(s) ===" -ForegroundColor $(if ($fails -eq 0) { "Green" } else { "Red" })
 exit $fails

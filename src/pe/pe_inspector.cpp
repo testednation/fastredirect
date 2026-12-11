@@ -16,11 +16,50 @@ const char* to_string(BinaryKind k) {
     return "UNKNOWN";
 }
 
+const char* to_string(LegacyFramework f) {
+    switch (f) {
+        case LegacyFramework::None: return "None";
+        case LegacyFramework::VisualBasic: return "VB6";
+        case LegacyFramework::MfcClassic: return "MFC";
+        case LegacyFramework::DirectDraw: return "DirectDraw";
+        case LegacyFramework::DelphiVcl: return "Delphi/VCL";
+        case LegacyFramework::LegacyQt: return "LegacyQt";
+        case LegacyFramework::TclTk: return "Tcl/Tk";
+        case LegacyFramework::DotNetWinForms: return "WinForms/.NET";
+    }
+    return "None";
+}
+
+LegacyFramework detect_framework_from_imports(const std::vector<std::string>& imports) {
+    for (const auto& imp : imports) {
+        std::string low = to_lower_a(imp);
+        if (low.find("msvbvm60") != std::string::npos || low.find("msvbvm50") != std::string::npos)
+            return LegacyFramework::VisualBasic;
+        if (low.find("ddraw") != std::string::npos || low.find("d3d8") != std::string::npos ||
+            low.find("d3dim") != std::string::npos)
+            return LegacyFramework::DirectDraw;
+        if (low.rfind("mfc", 0) == 0 && low.find(".dll") != std::string::npos)
+            return LegacyFramework::MfcClassic;
+        if (low.find("borlndmm") != std::string::npos || low.rfind("vcl", 0) == 0 ||
+            low.rfind("rtl", 0) == 0)
+            return LegacyFramework::DelphiVcl;
+        if (low.find("qtgui4") != std::string::npos || low.find("qtcore4") != std::string::npos ||
+            low.find("qt5widgets") != std::string::npos)
+            return LegacyFramework::LegacyQt;
+        if (low.rfind("tk8", 0) == 0 || low.rfind("tcl8", 0) == 0)
+            return LegacyFramework::TclTk;
+        if (low == "mscoree.dll")
+            return LegacyFramework::DotNetWinForms;
+    }
+    return LegacyFramework::None;
+}
+
 Json PeInspectionResult::to_json() const {
     Json j = Json::object();
     j["path"] = wide_to_utf8(path);
     j["valid"] = valid;
     j["kind"] = to_string(kind);
+    j["framework"] = to_string(framework);
     j["bits"] = bits;
     j["subsystem"] = static_cast<int>(subsystem);
     j["subsystem_version"] = std::to_string(major_subsys_ver) + "." + std::to_string(minor_subsys_ver);
@@ -290,6 +329,12 @@ PeInspectionResult inspect_binary(const std::wstring& path) {
                 imp_off += sizeof(IMAGE_IMPORT_DESCRIPTOR);
             }
         }
+    }
+
+    // Detect classic runtime framework from imports
+    res.framework = detect_framework_from_imports(res.imports);
+    if (res.framework != LegacyFramework::None) {
+        res.reasons.push_back(std::string("Detected framework: ") + to_string(res.framework));
     }
 
     // Parse embedded manifest

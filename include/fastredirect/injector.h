@@ -34,6 +34,10 @@ LaunchResult launch_and_inject(const LaunchOptions& opts);
 // Direct same-bitness injection into an already-suspended process handle
 bool inject_dll_into_process(HANDLE hProcess, const std::wstring& dll_path, std::string& err);
 
+// Live hot-attach into an already-running legacy Win32 process (auto-routes cross-bitness x86/x64)
+bool attach_to_running_process(DWORD pid, const std::wstring& runtime_dir, std::string& msg);
+DWORD find_running_pid_by_name(const std::wstring& exe_name_or_path);
+
 // Drop-in proxy DLL deployment (version.dll + fr_runtimeXX.dll + fastredirect.json)
 bool deploy_proxy_wrapper(const std::wstring& exe_path, const std::wstring& runtime_dir, std::string& msg);
 bool remove_proxy_wrapper(const std::wstring& exe_path, std::string& msg);

@@ -29,6 +29,7 @@ void print_usage() {
         "               [--backdrop mica|mica_alt|acrylic|dark_solid|none]\n"
         "               [--smart-dark off|chrome_only|syscolor_only|syscolor_and_shader]\n"
         "               [--force-xp-chrome] [--hud] [--wait]\n"
+        "  fastredirect attach <pid | app.exe>  (hot-attach to already-running legacy app)\n"
         "  fastredirect console <exe> [args...] [--backend ...] [--auto-exit-ms N]\n"
         "  fastredirect wrap <exe>       (deploy drop-in version.dll proxy + runtime DLL)\n"
         "  fastredirect unwrap <exe>     (remove drop-in proxy files)\n"
@@ -84,6 +85,7 @@ int cmd_inspect(int argc, wchar_t** argv) {
 
     std::printf("File              : %s\n", fr::wide_to_utf8(r.path).c_str());
     std::printf("Classification    : %s (%d-bit)\n", fr::to_string(r.kind), r.bits);
+    std::printf("Framework         : %s\n", fr::to_string(r.framework));
     std::printf("Legacy Score      : %d / 100\n", r.legacy_score);
     std::printf("Subsystem Version : %u.%u\n", r.major_subsys_ver, r.minor_subsys_ver);
     std::printf("Manifest          : %s (DPI=%s, ComCtl32v6=%s)\n",
@@ -384,6 +386,19 @@ int wmain(int argc, wchar_t** argv) {
     if (cmd == L"ultrafind" || cmd == L"ufind") return cmd_ultrafind(argc, argv);
     if (cmd == L"ultrasearch" || cmd == L"usearch" || cmd == L"search") return cmd_ultrasearch(argc, argv);
     if (cmd == L"launch") return cmd_launch(argc, argv, false);
+    if (cmd == L"attach" && argc >= 3) {
+        std::wstring target = argv[2];
+        DWORD pid = static_cast<DWORD>(_wtoi(target.c_str()));
+        if (pid == 0) pid = fr::find_running_pid_by_name(target);
+        if (pid == 0) {
+            std::fprintf(stderr, "No running process found matching '%s'.\n", fr::wide_to_utf8(target).c_str());
+            return 1;
+        }
+        std::string msg;
+        bool ok = fr::attach_to_running_process(pid, fr::get_module_dir_w(), msg);
+        std::printf("%s\n", msg.c_str());
+        return ok ? 0 : 1;
+    }
     if (cmd == L"--ifeo-launch") return cmd_launch(argc, argv, true);
     if (cmd == L"console") return cmd_console(argc, argv);
 

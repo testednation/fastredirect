@@ -561,6 +561,7 @@ std::vector<UltraFindEntry> UltraFindEngine::scan_running_processes(UltraFindSta
         hK32 ? GetProcAddress(hK32, "QueryFullProcessImageNameW") : nullptr);
 
     std::vector<std::wstring> paths;
+    std::unordered_map<std::wstring, DWORD> path_to_pid;
     std::set<std::wstring> seen;
     uint64_t proc_count = 0;
 
@@ -598,7 +599,10 @@ std::vector<UltraFindEntry> UltraFindEngine::scan_running_processes(UltraFindSta
                 }
                 if (!path.empty() && file_exists_w(path)) {
                     std::wstring key = to_lower_w(path);
-                    if (seen.insert(key).second) paths.push_back(std::move(path));
+                    if (seen.insert(key).second) {
+                        path_to_pid[key] = pe.th32ProcessID;
+                        paths.push_back(std::move(path));
+                    }
                 }
             } while (Process32NextW(snap.get(), &pe));
         }
@@ -608,6 +612,10 @@ std::vector<UltraFindEntry> UltraFindEngine::scan_running_processes(UltraFindSta
     opts.skip_system_dirs = true;
     opts.min_score = 0;
     auto entries = inspect_paths_parallel(paths, opts);
+    for (auto& e : entries) {
+        auto it = path_to_pid.find(to_lower_w(e.info.path));
+        if (it != path_to_pid.end()) e.running_pid = it->second;
+    }
     QueryPerformanceCounter(&t1);
 
     if (out_stats) {
@@ -722,6 +730,7 @@ bool UltraFindEngine::load_index(const std::wstring& path, std::vector<UltraFind
             if (!read_str(buf, off, s)) return false;
             e.info.imports.push_back(std::move(s));
         }
+        e.info.framework = detect_framework_from_imports(e.info.imports);
 
         uint32_t rsn_n = 0;
         if (!read_u32(buf, off, rsn_n) || rsn_n > 64) return false;

@@ -21,6 +21,7 @@ enum class TermKind {
     Status,
     Manifest,
     Imports,
+    Framework,
     Signed,
     Gdi
 };
@@ -167,6 +168,9 @@ std::vector<ParsedTerm> parse_query(const std::string& q) {
         } else if (tok.rfind("imports:", 0) == 0 || tok.rfind("import:", 0) == 0) {
             size_t c = tok.find(':');
             t.kind = TermKind::Imports; t.values = split_pipes(tok.substr(c + 1));
+        } else if (tok.rfind("framework:", 0) == 0 || tok.rfind("fw:", 0) == 0) {
+            size_t c = tok.find(':');
+            t.kind = TermKind::Framework; t.values = split_pipes(tok.substr(c + 1));
         } else if (tok.rfind("ext:", 0) == 0) {
             t.kind = TermKind::Ext; t.values = split_pipes(tok.substr(4));
         } else if (tok.rfind("path:", 0) == 0) {
@@ -265,6 +269,14 @@ bool eval_term(const UltraFindEntry& e, const ParsedTerm& t) {
                 if (hit) break;
             }
             break;
+        case TermKind::Framework: {
+            std::string fw = to_lower_a(to_string(info.framework));
+            for (const auto& v : t.values) {
+                if (v == "any" && info.framework != LegacyFramework::None) { hit = true; break; }
+                if (fw.find(v) != std::string::npos) { hit = true; break; }
+            }
+            break;
+        }
         case TermKind::Signed: {
             bool want = (!t.values.empty() && (t.values[0] == "yes" || t.values[0] == "true" || t.values[0] == "1"));
             hit = (info.is_signed == want);

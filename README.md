@@ -32,6 +32,9 @@
 - **UltraFind (NTFS MFT + Parallel Multi-Threaded Drive Indexer)**: Enumerates whole NTFS volumes directly via `FSCTL_ENUM_USN_DATA` (`MFT_ENUM_DATA_V0`, compatible from XP through Win11) with automatic multi-threaded Win32 directory fallback, live running-process discovery (`--running`), and a fast `FRIDX001` binary index cache.
 - **UltraSearch (Everything-Style Instant Query Engine)**: Sub-millisecond structured search across indexed apps supporting multi-term AND, wildcards (`*`, `?`), `-negation`, `|` OR values, `bits:16|32|64`, `kind:dos16|win16|console|legacy|modern`, `score>=70`, `size>100k`, `imports:gdi32|ddraw|msvbvm60`, `status:patched|wrapped|signed|clean`, `manifest:nodpi|nocomctl`, `path:`, and 8 built-in presets.
 - **Live GPU HUD Overlay (`--hud` / `FR_HUD=1`)**: Optional corner overlay displaying the active GPU backend, DPI scale, and frame counter.
+- **Curated Framework Presets**: Auto-detects `VB6` (`msvbvm60.dll`), `MFC` (`mfc42.dll`), `DirectDraw/D3D8` (`ddraw.dll`), `Delphi/VCL`, `Legacy Qt`, `Tcl/Tk`, and `.NET WinForms` (searchable via `framework:vb6|mfc|ddraw`) and applies safe, tuned defaults automatically.
+- **Live Process Hot-Attach (`fastredirect attach <pid|app.exe>`)**: Cross-bitness (`x64` ↔ `x86`) hot-injection into already-running legacy apps with automatic `EnumWindows` retro-styling of open windows.
+- **Global Hotkey (`Ctrl+Alt+F`), System Tray (`--tray`) & Bulk Batch Operations**: Summon UltraSearch from anywhere on Windows, run in the system tray, and multi-select (`Ctrl+A` / `Ctrl+Click`) to batch deploy proxies, patch, or unpatch multiple legacy apps in one step.
 
 ---
 
@@ -53,8 +56,8 @@ Every post-XP API (`dwmapi`, `uxtheme` ordinals, `shcore`, `d3d11`, `dxgi`, `d2d
 
 Prebuilt releases are published on the [GitLab Releases](https://gitlab.com/ibay770/fastredirect/-/releases) page:
 
-- **Unified Windows Installer (`FastRedirect-Setup-v1.1.0.exe`)** — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies on 64-bit Windows, with optional Desktop shortcut, CLI `PATH` registration, and `"Launch with FastRedirect"` Explorer right-click menu for `.exe` files.
-- **Portable ZIP (`FastRedirect-Portable-v1.1.0.zip`)** — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`), compatible with **Windows XP SP3 through Windows 11**.
+- **Unified Windows Installer (`FastRedirect-Setup-v1.2.0.exe`)** — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies on 64-bit Windows, with optional Desktop shortcut, CLI `PATH` registration, and `"Launch with FastRedirect"` Explorer right-click menu for `.exe` files.
+- **Portable ZIP (`FastRedirect-Portable-v1.2.0.zip`)** — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`), compatible with **Windows XP SP3 through Windows 11**.
 
 ---
 
@@ -108,6 +111,12 @@ Staged binaries in `dist/`:
 
 # Launch a legacy app with modern GPU rendering, Win11 Mica styling & optional live GPU HUD
 .\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --backend dcomp --backdrop mica --hud
+
+# Hot-attach live to an already-running legacy app (auto-routes x86/x64 & retro-styles open windows)
+.\dist\fastredirect.exe attach legacy_gdi_app32.exe
+
+# Start FastRedirect Studio in System Tray mode (press Ctrl+Alt+F anytime for UltraSearch)
+.\dist\fastredirect_ui.exe --tray
 
 # Force the XP Direct3D 9 backend + custom dark non-client chrome on any OS
 .\dist\fastredirect.exe launch .\dist\samples\hardcoded_white_app32.exe --backend d3d9 --force-xp-chrome

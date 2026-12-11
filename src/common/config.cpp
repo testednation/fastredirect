@@ -97,6 +97,7 @@ Json profile_to_json(const AppProfile& p) {
     j["directwrite_text"] = p.directwrite_text;
     j["vsync"] = p.vsync;
     j["show_hud"] = p.show_hud;
+    j["auto_framework_presets"] = p.auto_framework_presets;
     j["smart_dark_strength"] = static_cast<double>(p.smart_dark_strength);
     j["smart_dark_threshold"] = static_cast<double>(p.smart_dark_threshold);
     j["mica_client_bleed"] = p.mica_client_bleed;
@@ -120,6 +121,7 @@ void apply_profile_json(const Json& j, AppProfile& p) {
     if (j.has("directwrite_text")) p.directwrite_text = j.get("directwrite_text").as_bool(p.directwrite_text);
     if (j.has("vsync")) p.vsync = j.get("vsync").as_bool(p.vsync);
     if (j.has("show_hud")) p.show_hud = j.get("show_hud").as_bool(p.show_hud);
+    if (j.has("auto_framework_presets")) p.auto_framework_presets = j.get("auto_framework_presets").as_bool(p.auto_framework_presets);
     if (j.has("smart_dark_strength")) p.smart_dark_strength = static_cast<float>(j.get("smart_dark_strength").as_double(p.smart_dark_strength));
     if (j.has("smart_dark_threshold")) p.smart_dark_threshold = static_cast<float>(j.get("smart_dark_threshold").as_double(p.smart_dark_threshold));
     if (j.has("mica_client_bleed")) p.mica_client_bleed = j.get("mica_client_bleed").as_bool(p.mica_client_bleed);

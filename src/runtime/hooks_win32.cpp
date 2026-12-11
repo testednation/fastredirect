@@ -350,6 +350,44 @@ void runtime_install_hooks(const AppProfile& profile) {
             g_profile.force_xp_chrome ? 1 : 0);
 }
 
+namespace {
+
+struct RetroEnumCtx {
+    DWORD pid;
+    int* count;
+};
+
+BOOL CALLBACK enum_child_retro_cb(HWND child, LPARAM) {
+    ThemeEngine::instance().apply_to_child_control(child, g_profile);
+    return TRUE;
+}
+
+BOOL CALLBACK enum_top_retro_cb(HWND hwnd, LPARAM lp) {
+    auto* c = reinterpret_cast<RetroEnumCtx*>(lp);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == c->pid && IsWindowVisible(hwnd)) {
+        attach_window(hwnd);
+        EnumChildWindows(hwnd, &enum_child_retro_cb, 0);
+        RedrawWindow(hwnd, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_ERASE);
+        (*c->count)++;
+    }
+    return TRUE;
+}
+
+} // namespace
+
+void runtime_retro_attach_existing_windows() {
+    if (!g_hooks_installed) return;
+    int count = 0;
+    RetroEnumCtx ctx{GetCurrentProcessId(), &count};
+    EnumWindows(&enum_top_retro_cb, reinterpret_cast<LPARAM>(&ctx));
+    if (count > 0) {
+        log_msg(LogLevel::Info, "hooks", "Hot-attach retro-styled %d existing top-level window(s)", count);
+    }
+}
+
 void runtime_uninstall_hooks() {
     if (!g_hooks_installed) return;
     g_hooks_installed = false;

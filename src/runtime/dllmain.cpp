@@ -4,6 +4,7 @@
 
 namespace fr {
 void runtime_install_hooks(const AppProfile& profile);
+void runtime_retro_attach_existing_windows();
 void runtime_uninstall_hooks();
 } // namespace fr
 
@@ -11,6 +12,36 @@ namespace {
 
 volatile LONG g_bootstrapped = 0;
 HMODULE g_self_module = nullptr;
+
+// Apply curated framework presets safely (uses GetModuleHandleW only — 100% DllMain loader-lock safe)
+void apply_curated_framework_preset(fr::AppProfile& prof) {
+    if (!prof.auto_framework_presets) return;
+    if (GetModuleHandleW(L"ddraw.dll") || GetModuleHandleW(L"d3d8.dll")) {
+        // DirectDraw / D3D8 apps own exclusive video surfaces: modernize chrome/DPI without GDI fighting
+        prof.gdi_translation = false;
+        prof.backend = fr::BackendPreference::GdiOnly;
+        fr::log_msg(fr::LogLevel::Info, "preset", "Applied curated DirectDraw/D3D8 preset (chrome + DPI safe mode)");
+    } else if (GetModuleHandleW(L"msvbvm60.dll") || GetModuleHandleW(L"msvbvm50.dll")) {
+        prof.dpi_mode = fr::DpiMode::VirtualDpiGpu;
+        prof.smart_dark = fr::SmartDarkMode::SysColorAndShader;
+        fr::log_msg(fr::LogLevel::Info, "preset", "Applied curated Visual Basic 5/6 preset (Virtual-DPI + Smart-Dark)");
+    } else if (GetModuleHandleW(L"mfc42.dll") || GetModuleHandleW(L"mfc42u.dll") ||
+               GetModuleHandleW(L"mfc71.dll") || GetModuleHandleW(L"mfc71u.dll")) {
+        prof.directwrite_text = true;
+        prof.dark_titlebar = true;
+        fr::log_msg(fr::LogLevel::Info, "preset", "Applied curated Classic MFC preset (DirectWrite + Dark Explorer)");
+    } else if (GetModuleHandleW(L"borlndmm.dll")) {
+        prof.dpi_mode = fr::DpiMode::VirtualDpiGpu;
+        fr::log_msg(fr::LogLevel::Info, "preset", "Applied curated Delphi/VCL preset (Virtual-DPI)");
+    }
+}
+
+DWORD WINAPI retro_attach_thread(LPVOID) {
+    // Runs strictly outside DllMain loader lock so hot-attaching to already-open windows is 100% deadlock-free
+    Sleep(40);
+    fr::runtime_retro_attach_existing_windows();
+    return 0;
+}
 
 void init_runtime(HMODULE self_mod) {
     if (InterlockedCompareExchange(&g_bootstrapped, 1, 0) != 0) return;
@@ -42,6 +73,11 @@ void init_runtime(HMODULE self_mod) {
     auto prof = cfg.resolve_for_exe(exe_path);
     if (!prof.enabled) return;
 
+    // Only auto-apply curated framework presets when user has not explicitly customized this exe
+    if (cfg.apps.find(fname) == cfg.apps.end()) {
+        apply_curated_framework_preset(prof);
+    }
+
     auto& os = fr::OsLoader::instance();
     fr::log_msg(fr::LogLevel::Info, "runtime", "FastRedirect attached to %s (%d-bit) on %s (build %lu)",
                 fr::wide_to_utf8(exe_path).c_str(),
@@ -49,6 +85,10 @@ void init_runtime(HMODULE self_mod) {
                 os.tier_name(), static_cast<unsigned long>(os.version.build));
 
     fr::runtime_install_hooks(prof);
+
+    // Deferred retro-attach for any already-open windows (essential for live hot-attach!)
+    HANDLE hRetro = CreateThread(nullptr, 0, retro_attach_thread, nullptr, 0, nullptr);
+    if (hRetro) CloseHandle(hRetro);
 }
 
 } // namespace

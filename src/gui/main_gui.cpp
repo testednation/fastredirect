@@ -36,6 +36,9 @@ using namespace fr::ui;
 
 static constexpr UINT WM_APP_SCAN_DONE = WM_APP + 10;
 static constexpr UINT WM_APP_UFIND_DONE = WM_APP + 11;
+static constexpr UINT WM_APP_TRAY_ICON = WM_APP + 12;
+static constexpr int  FR_HOTKEY_USEARCH = 1;
+static constexpr UINT FR_TRAY_UID = 9001;
 
 enum ControlIds : int {
     // Sidebar navigation (5 views)
@@ -44,6 +47,7 @@ enum ControlIds : int {
     IDC_NAV_CONFIG,
     IDC_NAV_IFEO,
     IDC_NAV_DIAG,
+    IDC_NAV_TRAY,
 
     // Applications tab controls
     IDC_BTN_SCAN_DIR = 1101,
@@ -75,18 +79,26 @@ enum ControlIds : int {
     IDC_US_LISTVIEW,
     IDC_US_BTN_LAUNCH,
     IDC_US_BTN_LAUNCH_HUD,
+    IDC_US_BTN_ATTACH,
     IDC_US_BTN_OPEN_DIR,
     IDC_US_BTN_WRAP,
     IDC_US_BTN_PATCH,
+    IDC_US_BTN_UNPATCH,
 
-    // Context menu command IDs
+    // Context menu & tray menu command IDs
     IDM_CTX_LAUNCH = 2001,
     IDM_CTX_LAUNCH_HUD,
+    IDM_CTX_ATTACH,
     IDM_CTX_OPEN_DIR,
     IDM_CTX_COPY_PATH,
     IDM_CTX_WRAP,
     IDM_CTX_PATCH,
+    IDM_CTX_UNPATCH,
     IDM_CTX_IFEO,
+    IDM_TRAY_USEARCH = 2101,
+    IDM_TRAY_OPEN,
+    IDM_TRAY_RUNNING,
+    IDM_TRAY_EXIT,
 
     // Config tab controls
     IDC_CFG_BACKEND = 1201,
@@ -208,9 +220,14 @@ struct StudioApp {
     HWND ifeo_edit = nullptr;
     HWND status = nullptr;
 
-    // Optional visual-verification CLI flags
+    // Optional visual-verification & tray CLI flags
     std::wstring screenshot_path;
     int auto_exit_ms = 0;
+    bool start_in_tray = false;
+    bool tray_active = false;
+    bool hotkey_registered = false;
+    bool force_quit = false;
+    HWND btn_tray = nullptr;
 
     int S(int px) const { return MulDiv(px, dpi, 96); }
 
@@ -353,12 +370,22 @@ struct StudioApp {
         return buf;
     }
 
+    std::vector<const fr::UltraFindEntry*> selected_us_items() const {
+        std::vector<const fr::UltraFindEntry*> out;
+        if (!us_list) return out;
+        int r = -1;
+        while ((r = ListView_GetNextItem(us_list, r, LVNI_SELECTED)) != -1) {
+            if (static_cast<size_t>(r) < us_matched.size()) {
+                size_t idx = us_matched[static_cast<size_t>(r)];
+                if (idx < uf_entries.size()) out.push_back(&uf_entries[idx]);
+            }
+        }
+        return out;
+    }
+
     const fr::UltraFindEntry* selected_us_item() const {
-        if (!us_list) return nullptr;
-        int r = ListView_GetNextItem(us_list, -1, LVNI_SELECTED);
-        if (r < 0 || static_cast<size_t>(r) >= us_matched.size()) return nullptr;
-        size_t idx = us_matched[static_cast<size_t>(r)];
-        return (idx < uf_entries.size()) ? &uf_entries[idx] : nullptr;
+        auto items = selected_us_items();
+        return items.empty() ? nullptr : items.front();
     }
 
     void run_ultrasearch_query() {
@@ -541,9 +568,12 @@ struct StudioApp {
         int cx = sb_w + S(18);
         int cw = w - cx - S(18);
 
-        // Sidebar nav buttons (5 views)
+        // Sidebar nav buttons (5 views + Minimize to Tray)
         for (int i = 0; i < 5; ++i) {
             MoveWindow(nav_btns[i], S(12), S(86) + i * S(42), sb_w - S(24), S(36), TRUE);
+        }
+        if (btn_tray) {
+            MoveWindow(btn_tray, S(12), h - S(92), sb_w - S(24), S(32), TRUE);
         }
 
         // Status bar at bottom of main area
@@ -601,11 +631,13 @@ struct StudioApp {
         int us_ly = qy + S(52);
         MoveWindow(us_list, cx, us_ly, cw, std::max(S(140), h - us_ly - S(82)), TRUE);
 
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LAUNCH),     cx,          ay, S(150), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LAUNCH_HUD), cx + S(158), ay, S(142), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_OPEN_DIR),   cx + S(308), ay, S(116), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_WRAP),       cx + S(432), ay, S(118), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_PATCH),      cx + S(558), ay, S(124), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LAUNCH),     cx,          ay, S(140), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LAUNCH_HUD), cx + S(148), ay, S(116), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_ATTACH),     cx + S(272), ay, S(116), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_OPEN_DIR),   cx + S(396), ay, S(104), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_WRAP),       cx + S(508), ay, S(108), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_PATCH),      cx + S(624), ay, S(112), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_UNPATCH),    cx + S(744), ay, S(106), S(34), TRUE);
 
         // Tab 2: Profiles & Config
         int cy = S(114);
@@ -898,12 +930,13 @@ void create_all_controls(HWND hwnd) {
         return c;
     };
 
-    // Sidebar navigation buttons (5 views)
+    // Sidebar navigation buttons (5 views + Minimize to Tray)
     g_app.nav_btns[0] = make_btn(-1, IDC_NAV_APPS,    L"Applications",        ButtonKind::NavItemActive);
     g_app.nav_btns[1] = make_btn(-1, IDC_NAV_USEARCH, L"UltraSearch & Find",  ButtonKind::NavItem);
     g_app.nav_btns[2] = make_btn(-1, IDC_NAV_CONFIG,  L"Profiles & Config",   ButtonKind::NavItem);
     g_app.nav_btns[3] = make_btn(-1, IDC_NAV_IFEO,    L"IFEO Auto-Hook",      ButtonKind::NavItem);
     g_app.nav_btns[4] = make_btn(-1, IDC_NAV_DIAG,    L"System & Diagnostics",ButtonKind::NavItem);
+    g_app.btn_tray    = make_btn(-1, IDC_NAV_TRAY,    L"Minimize to Tray",    ButtonKind::Secondary);
 
     // ===== TAB 0: APPLICATIONS =====
     make_btn(0, IDC_BTN_SCAN_DIR,       L"Scan Folder...",  ButtonKind::Secondary);
@@ -976,9 +1009,10 @@ void create_all_controls(HWND hwnd) {
 
     g_app.us_query = make_ctrl(1, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 0, IDC_US_EDIT_QUERY);
     SendMessageW(g_app.us_query, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(L"UltraSearch: bits:32 score>=70 kind:legacy imports:gdi32 -signed path:games"));
+                 reinterpret_cast<LPARAM>(L"UltraSearch (Ctrl+Alt+F): bits:32 score>=70 framework:vb6|mfc|ddraw -signed"));
 
-    g_app.us_list = make_ctrl(1, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER, 0, IDC_US_LISTVIEW);
+    // Multi-select enabled (no LVS_SINGLESEL) for bulk batch operations!
+    g_app.us_list = make_ctrl(1, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER, 0, IDC_US_LISTVIEW);
     ListView_SetExtendedListViewStyle(g_app.us_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     ListView_SetBkColor(g_app.us_list, Palette::BgInput);
     ListView_SetTextBkColor(g_app.us_list, Palette::BgInput);
@@ -1004,10 +1038,12 @@ void create_all_controls(HWND hwnd) {
     add_us_col(6, L"Path",        320);
 
     make_btn(1, IDC_US_BTN_LAUNCH,     L"Launch Modernized", ButtonKind::Primary);
-    make_btn(1, IDC_US_BTN_LAUNCH_HUD, L"Launch + GPU HUD",  ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_LAUNCH_HUD, L"Launch + HUD",      ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_ATTACH,     L"Hot-Attach Live",   ButtonKind::Secondary);
     make_btn(1, IDC_US_BTN_OPEN_DIR,   L"Open Folder",       ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_WRAP,       L"Deploy Proxy",      ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_PATCH,      L"Static PE Patch",   ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_WRAP,       L"Batch Proxy",       ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_PATCH,      L"Batch Patch",       ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_UNPATCH,    L"Batch Unpatch",     ButtonKind::Danger);
 
     // ===== TAB 2: PROFILES & CONFIG =====
     g_app.cfg_backend   = make_ctrl(2, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_CFG_BACKEND);
@@ -1110,6 +1146,9 @@ void paint_inspector_card(HDC hdc, const RECT& rc) {
     };
 
     draw_kv(L"Classification:", fr::utf8_to_wide(fr::to_string(item->kind)), Palette::AccentCyan);
+    if (item->framework != fr::LegacyFramework::None) {
+        draw_kv(L"Framework:", fr::utf8_to_wide(fr::to_string(item->framework)), Palette::BadgePatched);
+    }
     draw_kv(L"Architecture:", std::to_wstring(item->bits) + L"-bit");
     draw_kv(L"Subsystem:", std::to_wstring(item->major_subsys_ver) + L"." + std::to_wstring(item->minor_subsys_ver));
     draw_kv(L"DPI Manifest:", item->has_dpi_manifest ? L"Present" : L"Missing (Legacy)",
@@ -1421,17 +1460,74 @@ LRESULT handle_us_listview_customdraw(LPNMLVCUSTOMDRAW cd) {
     return CDRF_DODEFAULT;
 }
 
+void add_tray_icon(HWND hwnd) {
+    if (g_app.tray_active) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = FR_TRAY_UID;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_APP_TRAY_ICON;
+    nid.hIcon = g_app.res.app_icon ? g_app.res.app_icon : LoadIconW(nullptr, IDI_APPLICATION);
+    wcsncpy(nid.szTip, L"FastRedirect Studio — Press Ctrl+Alt+F for UltraSearch", 127);
+    if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+        g_app.tray_active = true;
+    }
+}
+
+void remove_tray_icon(HWND hwnd) {
+    if (!g_app.tray_active) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = FR_TRAY_UID;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    g_app.tray_active = false;
+}
+
+void restore_from_tray(HWND hwnd, bool focus_ultrasearch) {
+    ShowWindow(hwnd, SW_SHOW);
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    SetForegroundWindow(hwnd);
+    if (focus_ultrasearch) {
+        g_app.switch_tab(1);
+        if (g_app.us_query) {
+            SetFocus(g_app.us_query);
+            SendMessageW(g_app.us_query, EM_SETSEL, 0, -1);
+        }
+    }
+}
+
+void show_tray_menu(HWND hwnd) {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_USEARCH, L"UltraSearch Quick Launch (Ctrl+Alt+F)");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN,    L"Open FastRedirect Studio");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_RUNNING, L"Scan Running Legacy Processes");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT,    L"Exit FastRedirect");
+    SetForegroundWindow(hwnd);
+    POINT pt = {};
+    GetCursorPos(&pt);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+}
+
 void show_us_context_menu(HWND hwnd) {
-    if (!g_app.selected_us_item()) return;
+    auto items = g_app.selected_us_items();
+    if (items.empty()) return;
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, IDM_CTX_LAUNCH,     L"Launch Modernized");
     AppendMenuW(menu, MF_STRING, IDM_CTX_LAUNCH_HUD, L"Launch with GPU HUD");
+    AppendMenuW(menu, MF_STRING, IDM_CTX_ATTACH,     L"Hot-Attach to Live Running Process");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_CTX_OPEN_DIR,   L"Open Containing Folder");
     AppendMenuW(menu, MF_STRING, IDM_CTX_COPY_PATH,  L"Copy Full Path");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_CTX_WRAP,       L"Deploy Drop-in Proxy (version.dll)");
-    AppendMenuW(menu, MF_STRING, IDM_CTX_PATCH,      L"Static PE Patch (.fredir + .bak)");
+    std::wstring n_suffix = (items.size() > 1) ? (L" (" + std::to_wstring(items.size()) + L" selected)") : L"";
+    AppendMenuW(menu, MF_STRING, IDM_CTX_WRAP,       (L"Deploy Proxy (version.dll)" + n_suffix).c_str());
+    AppendMenuW(menu, MF_STRING, IDM_CTX_PATCH,      (L"Static PE Patch (.fredir + .bak)" + n_suffix).c_str());
+    AppendMenuW(menu, MF_STRING, IDM_CTX_UNPATCH,    (L"Unpatch / Restore .bak" + n_suffix).c_str());
     AppendMenuW(menu, MF_STRING, IDM_CTX_IFEO,       L"Register IFEO Auto-Hook");
 
     POINT pt = {};
@@ -1457,6 +1553,10 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_app.load_samples();
             g_app.load_ultrafind_cache_or_samples();
             g_app.switch_tab(g_app.initial_tab);
+            g_app.hotkey_registered = RegisterHotKey(hwnd, FR_HOTKEY_USEARCH, MOD_CONTROL | MOD_ALT, 'F') != FALSE;
+            if (g_app.start_in_tray) {
+                add_tray_icon(hwnd);
+            }
             if (!g_app.screenshot_path.empty()) {
                 SetTimer(hwnd, 201, 450, nullptr);
             }
@@ -1465,6 +1565,26 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_HOTKEY:
+            if (wp == FR_HOTKEY_USEARCH) {
+                restore_from_tray(hwnd, true);
+                return 0;
+            }
+            break;
+        case WM_APP_TRAY_ICON:
+            if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
+                restore_from_tray(hwnd, false);
+            } else if (lp == WM_RBUTTONUP) {
+                show_tray_menu(hwnd);
+            }
+            return 0;
+        case WM_CLOSE:
+            if (g_app.tray_active && !g_app.force_quit) {
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
+            DestroyWindow(hwnd);
+            return 0;
         case WM_TIMER:
             if (wp == 201) {
                 KillTimer(hwnd, 201);
@@ -1670,15 +1790,27 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
 
-            // UltraSearch result actions & right-click context menu
-            if (id == IDC_US_BTN_LAUNCH || id == IDC_US_BTN_LAUNCH_HUD || id == IDC_US_BTN_OPEN_DIR ||
-                id == IDC_US_BTN_WRAP || id == IDC_US_BTN_PATCH ||
-                (id >= IDM_CTX_LAUNCH && id <= IDM_CTX_IFEO)) {
-                const auto* us_item = g_app.selected_us_item();
-                if (!us_item) {
-                    g_app.set_status(L"Select an item from UltraSearch results first.");
+            // Tray menu & Minimize to Tray button
+            if (id == IDC_NAV_TRAY) {
+                add_tray_icon(hwnd);
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
+            if (id == IDM_TRAY_USEARCH) { restore_from_tray(hwnd, true); return 0; }
+            if (id == IDM_TRAY_OPEN)    { restore_from_tray(hwnd, false); return 0; }
+            if (id == IDM_TRAY_RUNNING) { restore_from_tray(hwnd, true); start_async_ultrafind(2); return 0; }
+            if (id == IDM_TRAY_EXIT)    { g_app.force_quit = true; DestroyWindow(hwnd); return 0; }
+
+            // UltraSearch result actions (including multi-select batch ops & live hot-attach)
+            if (id == IDC_US_BTN_LAUNCH || id == IDC_US_BTN_LAUNCH_HUD || id == IDC_US_BTN_ATTACH ||
+                id == IDC_US_BTN_OPEN_DIR || id == IDC_US_BTN_WRAP || id == IDC_US_BTN_PATCH ||
+                id == IDC_US_BTN_UNPATCH || (id >= IDM_CTX_LAUNCH && id <= IDM_CTX_IFEO)) {
+                auto items = g_app.selected_us_items();
+                if (items.empty()) {
+                    g_app.set_status(L"Select one or more items from UltraSearch results first.");
                     return 0;
                 }
+                const auto* us_item = items.front();
                 const auto& r = us_item->info;
                 if (id == IDC_US_BTN_LAUNCH || id == IDM_CTX_LAUNCH ||
                     id == IDC_US_BTN_LAUNCH_HUD || id == IDM_CTX_LAUNCH_HUD) {
@@ -1700,27 +1832,73 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     return 0;
                 }
+                if (id == IDC_US_BTN_ATTACH || id == IDM_CTX_ATTACH) {
+                    DWORD pid = us_item->running_pid ? us_item->running_pid
+                                                     : fr::find_running_pid_by_name(r.path);
+                    if (pid == 0) {
+                        g_app.set_status(L"Process is not currently running — click Launch Modernized or Running Processes.");
+                        return 0;
+                    }
+                    std::string msg;
+                    fr::attach_to_running_process(pid, rt_dir, msg);
+                    g_app.set_status(fr::utf8_to_wide(msg));
+                    return 0;
+                }
                 if (id == IDC_US_BTN_OPEN_DIR || id == IDM_CTX_OPEN_DIR) {
                     std::wstring arg = L"/select,\"" + r.path + L"\"";
                     ShellExecuteW(hwnd, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOW);
                     return 0;
                 }
                 if (id == IDM_CTX_COPY_PATH) {
-                    copy_text_to_clipboard(hwnd, r.path);
-                    g_app.set_status(L"Copied path to clipboard: " + r.path);
+                    std::wstring all_paths;
+                    for (size_t i = 0; i < items.size(); ++i) {
+                        if (i > 0) all_paths += L"\r\n";
+                        all_paths += items[i]->info.path;
+                    }
+                    copy_text_to_clipboard(hwnd, all_paths);
+                    g_app.set_status(L"Copied " + std::to_wstring(items.size()) + L" path(s) to clipboard.");
                     return 0;
                 }
                 if (id == IDC_US_BTN_WRAP || id == IDM_CTX_WRAP) {
-                    std::string msg;
-                    fr::deploy_proxy_wrapper(r.path, rt_dir, msg);
-                    g_app.set_status(fr::utf8_to_wide(msg));
+                    int ok_n = 0, skip_n = 0;
+                    std::string last_msg;
+                    for (const auto* it : items) {
+                        std::string msg;
+                        if (fr::deploy_proxy_wrapper(it->info.path, rt_dir, msg)) ++ok_n;
+                        else ++skip_n;
+                        last_msg = msg;
+                    }
+                    g_app.set_status(items.size() == 1 ? fr::utf8_to_wide(last_msg)
+                                     : (L"Batch Proxy Deploy: " + std::to_wstring(ok_n) + L" succeeded, " +
+                                        std::to_wstring(skip_n) + L" skipped."));
                     return 0;
                 }
                 if (id == IDC_US_BTN_PATCH || id == IDM_CTX_PATCH) {
+                    int ok_n = 0, skip_n = 0;
+                    std::string last_msg;
                     fr::PatchOptions popts;
                     popts.runtime_dir = rt_dir;
-                    auto pr = fr::patch_executable(r.path, popts);
-                    g_app.set_status(fr::utf8_to_wide(pr.message));
+                    for (const auto* it : items) {
+                        auto pr = fr::patch_executable(it->info.path, popts);
+                        if (pr.ok) ++ok_n; else ++skip_n;
+                        last_msg = pr.message;
+                    }
+                    g_app.set_status(items.size() == 1 ? fr::utf8_to_wide(last_msg)
+                                     : (L"Batch Static PE Patch: " + std::to_wstring(ok_n) + L" patched, " +
+                                        std::to_wstring(skip_n) + L" skipped (signed/already patched)."));
+                    return 0;
+                }
+                if (id == IDC_US_BTN_UNPATCH || id == IDM_CTX_UNPATCH) {
+                    int ok_n = 0, skip_n = 0;
+                    std::string last_msg;
+                    for (const auto* it : items) {
+                        auto pr = fr::unpatch_executable(it->info.path);
+                        if (pr.ok) ++ok_n; else ++skip_n;
+                        last_msg = pr.message;
+                    }
+                    g_app.set_status(items.size() == 1 ? fr::utf8_to_wide(last_msg)
+                                     : (L"Batch Unpatch (.bak): " + std::to_wstring(ok_n) + L" restored, " +
+                                        std::to_wstring(skip_n) + L" skipped."));
                     return 0;
                 }
                 if (id == IDM_CTX_IFEO) {
@@ -1912,6 +2090,11 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_DESTROY:
+            if (g_app.hotkey_registered) {
+                UnregisterHotKey(hwnd, FR_HOTKEY_USEARCH);
+                g_app.hotkey_registered = false;
+            }
+            remove_tray_icon(hwnd);
             g_app.res.destroy();
             PostQuitMessage(0);
             return 0;
@@ -1933,6 +2116,8 @@ void parse_gui_cmdline() {
             g_app.auto_exit_ms = _wtoi(a.c_str() + 15);
         } else if (a == L"--force-xp-chrome") {
             g_app.self_profile.force_xp_chrome = true;
+        } else if (a == L"--tray") {
+            g_app.start_in_tray = true;
         } else if (a == L"--tab" && i + 1 < argc) {
             g_app.initial_tab = std::clamp(_wtoi(argv[++i]), 0, 4);
         }
@@ -1978,11 +2163,22 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int show) {
         nullptr, nullptr, hinst, nullptr);
     if (!hwnd) return 1;
 
-    ShowWindow(hwnd, show);
-    UpdateWindow(hwnd);
+    ShowWindow(hwnd, g_app.start_in_tray ? SW_HIDE : show);
+    if (!g_app.start_in_tray) UpdateWindow(hwnd);
 
     MSG msg = {};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        // Ctrl+A selects all rows in UltraSearch ListView for bulk batch operations
+        if (msg.message == WM_KEYDOWN && msg.wParam == 'A' &&
+            (GetKeyState(VK_CONTROL) & 0x8000) && GetFocus() == g_app.us_list) {
+            ListView_SetItemState(g_app.us_list, -1, LVIS_SELECTED, LVIS_SELECTED);
+            continue;
+        }
+        // Enter inside UltraSearch query box launches selected app immediately
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && GetFocus() == g_app.us_query) {
+            PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(IDC_US_BTN_LAUNCH, BN_CLICKED), 0);
+            continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

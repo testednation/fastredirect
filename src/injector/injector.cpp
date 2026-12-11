@@ -1,6 +1,7 @@
 #include "fastredirect/injector.h"
 #include "fastredirect/config.h"
 #include "fastredirect/pe_inspector.h"
+#include <tlhelp32.h>
 
 namespace fr {
 
@@ -181,6 +182,114 @@ LaunchResult launch_and_inject(const LaunchOptions& opts) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return res;
+}
+
+DWORD find_running_pid_by_name(const std::wstring& exe_name_or_path) {
+    std::wstring target = to_lower_w(get_filename_w(exe_name_or_path));
+    if (target.empty()) return 0;
+    ScopedHandle snap(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    if (!snap) return 0;
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    DWORD self_pid = GetCurrentProcessId();
+    if (Process32FirstW(snap.get(), &pe)) {
+        do {
+            if (pe.th32ProcessID != self_pid && to_lower_w(pe.szExeFile) == target) {
+                return pe.th32ProcessID;
+            }
+        } while (Process32NextW(snap.get(), &pe));
+    }
+    return 0;
+}
+
+bool attach_to_running_process(DWORD pid, const std::wstring& runtime_dir, std::string& msg) {
+    if (pid == 0 || pid == 4 || pid == GetCurrentProcessId()) {
+        msg = "Invalid or protected target PID.";
+        return false;
+    }
+
+    ScopedHandle hp(OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
+                                PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ,
+                                FALSE, pid));
+    if (!hp) {
+        msg = "OpenProcess failed for PID " + std::to_string(pid) +
+              " (err=" + std::to_string(GetLastError()) + "). Try running as Administrator.";
+        return false;
+    }
+
+    // Query target executable path to verify safety exclusions
+    using PfnQueryFullName = BOOL(WINAPI*)(HANDLE, DWORD, LPWSTR, PDWORD);
+    HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+    auto pQueryFull = reinterpret_cast<PfnQueryFullName>(
+        hK32 ? GetProcAddress(hK32, "QueryFullProcessImageNameW") : nullptr);
+    std::wstring exe_path;
+    if (pQueryFull) {
+        wchar_t buf[MAX_PATH * 2] = {};
+        DWORD len = static_cast<DWORD>(sizeof(buf) / sizeof(wchar_t));
+        if (pQueryFull(hp.get(), 0, buf, &len) && len > 0) exe_path.assign(buf, len);
+    }
+    if (!exe_path.empty() && is_process_excluded(exe_path)) {
+        msg = "Refusing to attach to excluded/system process: " + wide_to_utf8(get_filename_w(exe_path));
+        return false;
+    }
+
+    // Determine target process bitness via IsWow64Process
+    using PfnIsWow64 = BOOL(WINAPI*)(HANDLE, PBOOL);
+    auto pIsWow64 = reinterpret_cast<PfnIsWow64>(hK32 ? GetProcAddress(hK32, "IsWow64Process") : nullptr);
+    SYSTEM_INFO sysi = {};
+    GetNativeSystemInfo(&sysi);
+    bool os_is_64 = (sysi.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ||
+                     sysi.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64);
+    int target_bits = 32;
+    if (os_is_64) {
+        BOOL is_wow64 = FALSE;
+        if (pIsWow64 && pIsWow64(hp.get(), &is_wow64)) {
+            target_bits = is_wow64 ? 32 : 64;
+        } else {
+            target_bits = 64;
+        }
+    }
+
+    std::wstring rt_dir = runtime_dir.empty() ? get_module_dir_w() : runtime_dir;
+    constexpr int kSelfBits = static_cast<int>(sizeof(void*) * 8);
+
+    // Cross-bitness routing via fr_inject32.exe / fr_inject64.exe --attach-pid
+    if (target_bits != kSelfBits) {
+        std::wstring helper = rt_dir + (target_bits == 32 ? L"\\fr_inject32.exe" : L"\\fr_inject64.exe");
+        if (!file_exists_w(helper)) {
+            msg = "Cross-bitness attach helper missing: " + wide_to_utf8(helper);
+            return false;
+        }
+        std::wstring cmd = L"\"" + helper + L"\" --attach-pid " + std::to_wstring(pid) +
+                           L" --runtime-dir \"" + rt_dir + L"\"";
+        std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+        cmd_buf.push_back(L'\0');
+        STARTUPINFOW si = {sizeof(si)};
+        PROCESS_INFORMATION pi = {};
+        if (!CreateProcessW(helper.c_str(), cmd_buf.data(), nullptr, nullptr, FALSE,
+                            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            msg = "Failed to launch cross-bitness attach helper.";
+            return false;
+        }
+        WaitForSingleObject(pi.hProcess, 15000);
+        DWORD code = 1;
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        msg = (code == 0)
+                  ? ("Hot-attached " + std::to_string(target_bits) + "-bit runtime to PID " + std::to_string(pid))
+                  : ("Cross-bitness hot-attach failed for PID " + std::to_string(pid));
+        return code == 0;
+    }
+
+    std::wstring dll_path = rt_dir + (target_bits == 64 ? L"\\fr_runtime64.dll" : L"\\fr_runtime32.dll");
+    std::string err;
+    if (!inject_dll_into_process(hp.get(), dll_path, err)) {
+        msg = err;
+        return false;
+    }
+    msg = "Hot-attached " + wide_to_utf8(get_filename_w(dll_path)) + " to live PID " + std::to_string(pid);
+    return true;
 }
 
 bool deploy_proxy_wrapper(const std::wstring& exe_path, const std::wstring& runtime_dir, std::string& msg) {
