@@ -1,6 +1,9 @@
 #include "fastredirect/gdi_translator.h"
 #include "fastredirect/dpi_mapper.h"
+#include "fastredirect/theme_engine.h"
+#include "fastredirect/watchdog.h"
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace fr {
@@ -13,6 +16,166 @@ GdiTranslator& GdiTranslator::instance() {
 void GdiTranslator::configure(const AppProfile& profile) {
     LockGuard lk(mutex_);
     profile_ = profile;
+    LARGE_INTEGER freq = {};
+    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0) {
+        qpc_freq_ = freq.QuadPart;
+    }
+}
+
+void GdiTranslator::on_create_compatible_dc(HDC mem_dc) {
+    if (!mem_dc || !profile_.memdc_vector_replay) return;
+    LockGuard lk(mutex_);
+    if (mem_dcs_.size() < 256) {
+        mem_dcs_[mem_dc].clear();
+    }
+}
+
+void GdiTranslator::on_delete_dc(HDC hdc) {
+    if (!hdc) return;
+    LockGuard lk(mutex_);
+    mem_dcs_.erase(hdc);
+}
+
+bool GdiTranslator::record_mem_dc_cmd(HDC hdc, const GpuDrawCmd& cmd) {
+    if (!hdc || !profile_.memdc_vector_replay) return false;
+    LockGuard lk(mutex_);
+    auto it = mem_dcs_.find(hdc);
+    if (it == mem_dcs_.end()) return false;
+    if (it->second.size() < 2048) {
+        it->second.push_back(cmd);
+    }
+    return true;
+}
+
+bool GdiTranslator::toggle_tweaker() {
+    LockGuard lk(mutex_);
+    tweaker_visible_ = !tweaker_visible_;
+    tweaker_status_.clear();
+    return tweaker_visible_;
+}
+
+bool GdiTranslator::handle_tweaker_key(WPARAM vk, HWND hwnd, AppProfile& shared_profile) {
+    bool changed = false;
+    bool retheme = false;
+    {
+        LockGuard lk(mutex_);
+        if (!tweaker_visible_) return false;
+
+        if (vk == VK_ESCAPE) {
+            tweaker_visible_ = false;
+            tweaker_status_.clear();
+            changed = true;
+        } else if (vk == '1') {
+            int next = (static_cast<int>(profile_.theme_pack) + 1) % 6;
+            profile_.theme_pack = static_cast<ThemePack>(next);
+            shared_profile.theme_pack = profile_.theme_pack;
+            tweaker_status_ = L"Theme switched";
+            changed = true;
+            retheme = true;
+        } else if (vk == '2') {
+            int next = (static_cast<int>(profile_.smart_dark) + 1) % 4;
+            profile_.smart_dark = static_cast<SmartDarkMode>(next);
+            shared_profile.smart_dark = profile_.smart_dark;
+            tweaker_status_ = L"Smart-Dark updated";
+            changed = true;
+            retheme = true;
+        } else if (vk == '3') {
+            profile_.show_hud = !profile_.show_hud;
+            shared_profile.show_hud = profile_.show_hud;
+            tweaker_status_ = profile_.show_hud ? L"GPU HUD ON" : L"GPU HUD OFF";
+            changed = true;
+        } else if (vk == '4') {
+            profile_.vsync = !profile_.vsync;
+            shared_profile.vsync = profile_.vsync;
+            tweaker_status_ = profile_.vsync ? L"VSync ON" : L"VSync OFF";
+            changed = true;
+        } else if (vk == '5') {
+            profile_.force_xp_chrome = !profile_.force_xp_chrome;
+            shared_profile.force_xp_chrome = profile_.force_xp_chrome;
+            tweaker_status_ = profile_.force_xp_chrome ? L"XP Chrome ON" : L"XP Chrome OFF";
+            changed = true;
+            retheme = true;
+        } else if (vk == '6') {
+            profile_.memdc_vector_replay = !profile_.memdc_vector_replay;
+            shared_profile.memdc_vector_replay = profile_.memdc_vector_replay;
+            tweaker_status_ = profile_.memdc_vector_replay ? L"MemDC Vector Replay ON" : L"MemDC Replay OFF";
+            changed = true;
+        } else if (vk == VK_OEM_4) { // '['
+            profile_.smart_dark_strength = std::max(0.0f, profile_.smart_dark_strength - 0.1f);
+            shared_profile.smart_dark_strength = profile_.smart_dark_strength;
+            tweaker_status_ = L"Smart-Dark strength -10%";
+            changed = true;
+        } else if (vk == VK_OEM_6) { // ']'
+            profile_.smart_dark_strength = std::min(1.0f, profile_.smart_dark_strength + 0.1f);
+            shared_profile.smart_dark_strength = profile_.smart_dark_strength;
+            tweaker_status_ = L"Smart-Dark strength +10%";
+            changed = true;
+        } else if (vk == 'S') {
+            std::wstring exe = get_exe_path_w();
+            std::string key = to_lower_a(wide_to_utf8(get_filename_w(exe)));
+            auto cfg = GlobalConfig::load_for_current_process(get_module_dir_w());
+            cfg.apps[key] = profile_;
+            if (cfg.save_to_file(GlobalConfig::default_user_config_path())) {
+                tweaker_status_ = L"Saved to fastredirect.json";
+            } else {
+                tweaker_status_ = L"Failed to save profile";
+            }
+            changed = true;
+        } else {
+            return false;
+        }
+    }
+
+    if (retheme) {
+        ThemeEngine::instance().set_theme_pack(shared_profile.theme_pack);
+        if (hwnd) ThemeEngine::instance().apply_to_window(hwnd, shared_profile);
+    }
+    if (changed && hwnd) {
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_ERASE);
+    }
+    return changed;
+}
+
+void GdiTranslator::draw_tweaker_overlay(WindowGpuContext& ctx) {
+    if (!tweaker_visible_ || !ctx.backend || ctx.phys_w < 300 || ctx.phys_h < 220) return;
+
+    RECT card = {12, 12, 356, 250};
+    ctx.backend->draw_rect(card, RGB(18, 20, 28), true, RGB(96, 205, 255), 1.5f, 8.0f, 8.0f);
+
+    LOGFONTW lf_title = {};
+    lf_title.lfHeight = -14;
+    lf_title.lfWeight = FW_BOLD;
+    wcscpy(lf_title.lfFaceName, L"Segoe UI");
+    RECT r_title = {24, 20, 344, 42};
+    ctx.backend->draw_text(L"FastRedirect Live Tweaker (Ctrl+Shift+F12)", 42, r_title,
+                           RGB(96, 205, 255), lf_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    LOGFONTW lf = {};
+    lf.lfHeight = -12;
+    lf.lfWeight = FW_NORMAL;
+    wcscpy(lf.lfFaceName, L"Consolas");
+
+    wchar_t lines[9][128];
+    swprintf(lines[0], 128, L"Backend: %hs (%.2fx, Ops:%llu)", ctx.backend->name(),
+             static_cast<double>(ctx.dpi_scale), static_cast<unsigned long long>(ctx.gpu_ops));
+    swprintf(lines[1], 128, L"[1] Theme Pack : %hs", to_string(profile_.theme_pack));
+    swprintf(lines[2], 128, L"[2] Smart-Dark : %hs (%.0f%%)", to_string(profile_.smart_dark),
+             static_cast<double>(profile_.smart_dark_strength * 100.0f));
+    swprintf(lines[3], 128, L"[3] GPU HUD    : %ls", profile_.show_hud ? L"ON" : L"OFF");
+    swprintf(lines[4], 128, L"[4] VSync      : %ls  (FPS Cap: %d)",
+             profile_.vsync ? L"ON" : L"OFF", profile_.fps_limit);
+    swprintf(lines[5], 128, L"[5] XP Chrome  : %ls", profile_.force_xp_chrome ? L"ON" : L"OFF");
+    swprintf(lines[6], 128, L"[6] MemDC Vec  : %ls (Replays: %llu)",
+             profile_.memdc_vector_replay ? L"ON" : L"OFF",
+             static_cast<unsigned long long>(ctx.memdc_replays));
+    swprintf(lines[7], 128, L"[ / ] Strength | [S] Save | [Esc] Close");
+    swprintf(lines[8], 128, L"%ls", tweaker_status_.empty() ? L"Ready" : tweaker_status_.c_str());
+
+    for (int i = 0; i < 9; ++i) {
+        RECT r = {24, 48 + i * 21, 344, 68 + i * 21};
+        COLORREF col = (i == 8) ? RGB(108, 203, 95) : (i == 7 ? RGB(160, 175, 195) : RGB(236, 240, 248));
+        ctx.backend->draw_text(lines[i], wcslen(lines[i]), r, col, lf, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
 }
 
 bool GdiTranslator::should_gpu_redirect(HWND hwnd) const {
@@ -121,42 +284,78 @@ bool GdiTranslator::on_begin_paint(HWND hwnd, HDC hdc, const PAINTSTRUCT&) {
 }
 
 void GdiTranslator::on_end_paint(HWND hwnd, const PAINTSTRUCT&) {
-    LockGuard lk(mutex_);
-    auto it = windows_.find(hwnd);
-    if (it == windows_.end() || !it->second || !it->second->in_paint) return;
+    bool should_mark_healthy = false;
+    {
+        LockGuard lk(mutex_);
+        auto it = windows_.find(hwnd);
+        if (it == windows_.end() || !it->second || !it->second->in_paint) return;
 
-    auto& ctx = *it->second;
-    if (ctx.paint_dc) {
-        active_paint_dcs_.erase(ctx.paint_dc);
-        ctx.paint_dc = nullptr;
+        auto& ctx = *it->second;
+        if (ctx.paint_dc) {
+            active_paint_dcs_.erase(ctx.paint_dc);
+            ctx.paint_dc = nullptr;
+        }
+        ctx.in_paint = false;
+
+        if (ctx.backend) {
+            if (profile_.smart_dark == SmartDarkMode::SysColorAndShader) {
+                ctx.backend->apply_smart_dark_pass(profile_);
+            }
+            if (profile_.show_hud && ctx.phys_w > 220 && ctx.phys_h > 40) {
+                int lw = static_cast<int>(ctx.phys_w / (ctx.dpi_scale > 0.1f ? ctx.dpi_scale : 1.0f));
+                RECT pill = {lw - 250, 6, lw - 6, 28};
+                ctx.backend->draw_rect(pill, RGB(18, 22, 30), true, RGB(56, 189, 248), 1.0f, 5.0f, 5.0f);
+                wchar_t hud[128];
+                swprintf(hud, 128, L"FR | %hs | %.2fx | F#%llu",
+                         ctx.backend->name(), static_cast<double>(ctx.dpi_scale),
+                         static_cast<unsigned long long>(ctx.frame_count + 1));
+                LOGFONTW lf = {};
+                lf.lfHeight = -11;
+                lf.lfWeight = FW_SEMIBOLD;
+                wcscpy(lf.lfFaceName, L"Segoe UI");
+                ctx.backend->draw_text(hud, wcslen(hud), pill, RGB(230, 242, 255),
+                                       lf, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            if (tweaker_visible_) {
+                draw_tweaker_overlay(ctx);
+            }
+
+            // Optional Frame Pacing / FPS Limiter
+            if (profile_.fps_limit > 0 && qpc_freq_ > 0) {
+                LARGE_INTEGER now = {};
+                QueryPerformanceCounter(&now);
+                if (ctx.last_frame_qpc > 0) {
+                    double target_ms = 1000.0 / static_cast<double>(profile_.fps_limit);
+                    double elapsed_ms = static_cast<double>(now.QuadPart - ctx.last_frame_qpc) * 1000.0 /
+                                        static_cast<double>(qpc_freq_);
+                    if (elapsed_ms < target_ms) {
+                        DWORD sleep_ms = static_cast<DWORD>(target_ms - elapsed_ms);
+                        if (sleep_ms > 0 && sleep_ms < 250) {
+                            Sleep(sleep_ms);
+                        }
+                    }
+                }
+                QueryPerformanceCounter(&now);
+                ctx.last_frame_qpc = now.QuadPart;
+            }
+
+            ctx.backend->end_frame(profile_.vsync);
+            ctx.frame_count++;
+            if (ctx.frame_count == 1) {
+                log_msg(LogLevel::Info, "gdi",
+                        "First GPU frame presented on HWND 0x%p via %s (ops=%llu, memdc_replays=%llu)",
+                        hwnd, ctx.backend->name(),
+                        static_cast<unsigned long long>(ctx.gpu_ops),
+                        static_cast<unsigned long long>(ctx.memdc_replays));
+            }
+            if (!watchdog_marked_healthy_ && ctx.frame_count >= 3) {
+                watchdog_marked_healthy_ = true;
+                should_mark_healthy = true;
+            }
+        }
     }
-    ctx.in_paint = false;
-
-    if (ctx.backend) {
-        if (profile_.show_hud && ctx.phys_w > 220 && ctx.phys_h > 40) {
-            int lw = static_cast<int>(ctx.phys_w / (ctx.dpi_scale > 0.1f ? ctx.dpi_scale : 1.0f));
-            RECT pill = {lw - 235, 6, lw - 6, 28};
-            ctx.backend->draw_rect(pill, RGB(18, 22, 30), true, RGB(56, 189, 248), 1.0f, 5.0f, 5.0f);
-            wchar_t hud[128];
-            swprintf(hud, 128, L"FR | %hs | %.2fx | F#%llu",
-                     ctx.backend->name(), static_cast<double>(ctx.dpi_scale),
-                     static_cast<unsigned long long>(ctx.frame_count + 1));
-            LOGFONTW lf = {};
-            lf.lfHeight = -11;
-            lf.lfWeight = FW_SEMIBOLD;
-            wcscpy(lf.lfFaceName, L"Segoe UI");
-            ctx.backend->draw_text(hud, wcslen(hud), pill, RGB(230, 242, 255),
-                                   lf, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-        if (profile_.smart_dark == SmartDarkMode::SysColorAndShader) {
-            ctx.backend->apply_smart_dark_pass(profile_);
-        }
-        ctx.backend->end_frame(profile_.vsync);
-        ctx.frame_count++;
-        if (ctx.frame_count == 1) {
-            log_msg(LogLevel::Info, "gdi", "First GPU frame presented on HWND 0x%p via %s (ops=%llu)",
-                    hwnd, ctx.backend->name(), static_cast<unsigned long long>(ctx.gpu_ops));
-        }
+    if (should_mark_healthy) {
+        CrashWatchdog::mark_healthy(get_exe_path_w());
     }
 }
 
@@ -223,11 +422,22 @@ LOGFONTW GdiTranslator::extract_font_info(HDC hdc) const {
 
 bool GdiTranslator::translate_fill_rect(HDC hdc, const RECT* rc, HBRUSH brush) {
     if (!rc) return false;
-    auto* ctx = find_active_context(hdc);
-    if (!ctx) return false;
-
     COLORREF col = 0;
     bool is_null = false;
+
+    auto* ctx = find_active_context(hdc);
+    if (!ctx) {
+        if (profile_.memdc_vector_replay && extract_brush_color(hdc, brush, col, is_null) && !is_null) {
+            GpuDrawCmd cmd;
+            cmd.type = GpuDrawCmd::Type::FillRect;
+            cmd.rc = *rc;
+            cmd.fill = col;
+            cmd.has_fill = true;
+            record_mem_dc_cmd(hdc, cmd);
+        }
+        return false;
+    }
+
     if (!extract_brush_color(hdc, brush, col, is_null)) return false;
     if (!is_null) {
         ctx->backend->fill_rect(*rc, col, 1.0f);
@@ -237,14 +447,26 @@ bool GdiTranslator::translate_fill_rect(HDC hdc, const RECT* rc, HBRUSH brush) {
 }
 
 bool GdiTranslator::translate_rectangle(HDC hdc, int l, int t, int r, int b) {
-    auto* ctx = find_active_context(hdc);
-    if (!ctx) return false;
-
     COLORREF fill = 0, stroke = 0;
     bool is_null = false;
     float sw = 1.0f;
     extract_brush_color(hdc, nullptr, fill, is_null);
     extract_pen_info(hdc, stroke, sw);
+
+    auto* ctx = find_active_context(hdc);
+    if (!ctx) {
+        if (profile_.memdc_vector_replay) {
+            GpuDrawCmd cmd;
+            cmd.type = GpuDrawCmd::Type::Rect;
+            cmd.rc = {l, t, r, b};
+            cmd.fill = fill;
+            cmd.has_fill = !is_null;
+            cmd.stroke = stroke;
+            cmd.stroke_w = sw;
+            record_mem_dc_cmd(hdc, cmd);
+        }
+        return false;
+    }
 
     RECT rc = {l, t, r, b};
     ctx->backend->draw_rect(rc, fill, !is_null, stroke, sw, 0.0f, 0.0f);
@@ -253,14 +475,28 @@ bool GdiTranslator::translate_rectangle(HDC hdc, int l, int t, int r, int b) {
 }
 
 bool GdiTranslator::translate_round_rect(HDC hdc, int l, int t, int r, int b, int w, int h) {
-    auto* ctx = find_active_context(hdc);
-    if (!ctx) return false;
-
     COLORREF fill = 0, stroke = 0;
     bool is_null = false;
     float sw = 1.0f;
     extract_brush_color(hdc, nullptr, fill, is_null);
     extract_pen_info(hdc, stroke, sw);
+
+    auto* ctx = find_active_context(hdc);
+    if (!ctx) {
+        if (profile_.memdc_vector_replay) {
+            GpuDrawCmd cmd;
+            cmd.type = GpuDrawCmd::Type::Rect;
+            cmd.rc = {l, t, r, b};
+            cmd.fill = fill;
+            cmd.has_fill = !is_null;
+            cmd.stroke = stroke;
+            cmd.stroke_w = sw;
+            cmd.rx = w * 0.5f;
+            cmd.ry = h * 0.5f;
+            record_mem_dc_cmd(hdc, cmd);
+        }
+        return false;
+    }
 
     RECT rc = {l, t, r, b};
     ctx->backend->draw_rect(rc, fill, !is_null, stroke, sw, w * 0.5f, h * 0.5f);
@@ -269,14 +505,26 @@ bool GdiTranslator::translate_round_rect(HDC hdc, int l, int t, int r, int b, in
 }
 
 bool GdiTranslator::translate_ellipse(HDC hdc, int l, int t, int r, int b) {
-    auto* ctx = find_active_context(hdc);
-    if (!ctx) return false;
-
     COLORREF fill = 0, stroke = 0;
     bool is_null = false;
     float sw = 1.0f;
     extract_brush_color(hdc, nullptr, fill, is_null);
     extract_pen_info(hdc, stroke, sw);
+
+    auto* ctx = find_active_context(hdc);
+    if (!ctx) {
+        if (profile_.memdc_vector_replay) {
+            GpuDrawCmd cmd;
+            cmd.type = GpuDrawCmd::Type::Ellipse;
+            cmd.rc = {l, t, r, b};
+            cmd.fill = fill;
+            cmd.has_fill = !is_null;
+            cmd.stroke = stroke;
+            cmd.stroke_w = sw;
+            record_mem_dc_cmd(hdc, cmd);
+        }
+        return false;
+    }
 
     RECT rc = {l, t, r, b};
     ctx->backend->draw_ellipse(rc, fill, !is_null, stroke, sw);
@@ -285,14 +533,26 @@ bool GdiTranslator::translate_ellipse(HDC hdc, int l, int t, int r, int b) {
 }
 
 bool GdiTranslator::translate_line_to(HDC hdc, int x, int y) {
-    auto* ctx = find_active_context(hdc);
-    if (!ctx) return false;
-
     POINT cur = {};
     GetCurrentPositionEx(hdc, &cur);
     COLORREF stroke = 0;
     float sw = 1.0f;
     extract_pen_info(hdc, stroke, sw);
+
+    auto* ctx = find_active_context(hdc);
+    if (!ctx) {
+        if (profile_.memdc_vector_replay && sw > 0.0f) {
+            GpuDrawCmd cmd;
+            cmd.type = GpuDrawCmd::Type::Line;
+            cmd.p0 = cur;
+            cmd.p1 = {x, y};
+            cmd.stroke = stroke;
+            cmd.stroke_w = sw;
+            record_mem_dc_cmd(hdc, cmd);
+        }
+        return false;
+    }
+
     if (sw > 0.0f) {
         ctx->backend->draw_line(cur.x, cur.y, x, y, stroke, sw);
         ctx->gpu_ops++;
@@ -305,7 +565,29 @@ bool GdiTranslator::translate_ext_text_out(HDC hdc, int x, int y, UINT opts, con
                                            const wchar_t* text, UINT count) {
     if (!profile_.directwrite_text) return false;
     auto* ctx = find_active_context(hdc);
-    if (!ctx) return false;
+    if (!ctx) {
+        if (profile_.memdc_vector_replay) {
+            if ((opts & ETO_OPAQUE) && lprect) {
+                GpuDrawCmd bg;
+                bg.type = GpuDrawCmd::Type::FillRect;
+                bg.rc = *lprect;
+                bg.fill = GetBkColor(hdc);
+                bg.has_fill = true;
+                record_mem_dc_cmd(hdc, bg);
+            }
+            if (text && count > 0) {
+                GpuDrawCmd cmd;
+                cmd.type = GpuDrawCmd::Type::Text;
+                cmd.rc = (lprect && (opts & ETO_CLIPPED)) ? *lprect : RECT{x, y, x + 4096, y + 256};
+                cmd.text.assign(text, count);
+                cmd.stroke = GetTextColor(hdc);
+                cmd.font = extract_font_info(hdc);
+                cmd.text_fmt = DT_LEFT | DT_TOP | DT_SINGLELINE;
+                record_mem_dc_cmd(hdc, cmd);
+            }
+        }
+        return false;
+    }
 
     if ((opts & ETO_OPAQUE) && lprect) {
         ctx->backend->fill_rect(*lprect, GetBkColor(hdc), 1.0f);
@@ -327,11 +609,23 @@ bool GdiTranslator::translate_ext_text_out(HDC hdc, int x, int y, UINT opts, con
 bool GdiTranslator::translate_draw_text(HDC hdc, const wchar_t* text, int count, RECT* rc, UINT format) {
     if (!profile_.directwrite_text || !rc || !text) return false;
     if (format & DT_CALCRECT) return false; // Let GDI calculate layout rects accurately
-    auto* ctx = find_active_context(hdc);
-    if (!ctx) return false;
-
     size_t len = (count < 0) ? wcslen(text) : static_cast<size_t>(count);
-    if (len == 0) return true;
+    if (len == 0) return false;
+
+    auto* ctx = find_active_context(hdc);
+    if (!ctx) {
+        if (profile_.memdc_vector_replay) {
+            GpuDrawCmd cmd;
+            cmd.type = GpuDrawCmd::Type::Text;
+            cmd.rc = *rc;
+            cmd.text.assign(text, len);
+            cmd.stroke = GetTextColor(hdc);
+            cmd.font = extract_font_info(hdc);
+            cmd.text_fmt = format;
+            record_mem_dc_cmd(hdc, cmd);
+        }
+        return false;
+    }
 
     LOGFONTW lf = extract_font_info(hdc);
     ctx->backend->draw_text(text, len, *rc, GetTextColor(hdc), lf, format);
@@ -344,6 +638,47 @@ bool GdiTranslator::translate_stretchblt(HDC dst_dc, int dx, int dy, int dw, int
     if (rop != SRCCOPY || !src_dc || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return false;
     auto* ctx = find_active_context(dst_dc);
     if (!ctx) return false;
+
+    // 1:1 Memory-DC Vector & DirectWrite Replay for flicker-free double-buffered legacy apps
+    if (profile_.memdc_vector_replay && dw == sw && dh == sh) {
+        std::vector<GpuDrawCmd> replayed;
+        {
+            LockGuard lk(mutex_);
+            auto it = mem_dcs_.find(src_dc);
+            if (it != mem_dcs_.end() && !it->second.empty()) {
+                replayed.swap(it->second);
+            }
+        }
+        if (!replayed.empty()) {
+            int ox = dx - sx;
+            int oy = dy - sy;
+            for (const auto& cmd : replayed) {
+                RECT tr = {cmd.rc.left + ox, cmd.rc.top + oy, cmd.rc.right + ox, cmd.rc.bottom + oy};
+                switch (cmd.type) {
+                case GpuDrawCmd::Type::FillRect:
+                    ctx->backend->fill_rect(tr, cmd.fill, 1.0f);
+                    break;
+                case GpuDrawCmd::Type::Rect:
+                    ctx->backend->draw_rect(tr, cmd.fill, cmd.has_fill, cmd.stroke, cmd.stroke_w, cmd.rx, cmd.ry);
+                    break;
+                case GpuDrawCmd::Type::Ellipse:
+                    ctx->backend->draw_ellipse(tr, cmd.fill, cmd.has_fill, cmd.stroke, cmd.stroke_w);
+                    break;
+                case GpuDrawCmd::Type::Line:
+                    ctx->backend->draw_line(cmd.p0.x + ox, cmd.p0.y + oy,
+                                            cmd.p1.x + ox, cmd.p1.y + oy, cmd.stroke, cmd.stroke_w);
+                    break;
+                case GpuDrawCmd::Type::Text:
+                    ctx->backend->draw_text(cmd.text.c_str(), cmd.text.size(), tr,
+                                            cmd.stroke, cmd.font, cmd.text_fmt);
+                    break;
+                }
+                ctx->gpu_ops++;
+            }
+            ctx->memdc_replays++;
+            return true;
+        }
+    }
 
     // Extract source DC region into a top-down 32-bit BGRA DIB section
     BITMAPINFO bmi = {};
@@ -388,6 +723,7 @@ bool GdiTranslator::translate_bitblt(HDC dst_dc, int dx, int dy, int w, int h,
 void GdiTranslator::shutdown() {
     LockGuard lk(mutex_);
     active_paint_dcs_.clear();
+    mem_dcs_.clear();
     windows_.clear();
 }
 

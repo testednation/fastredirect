@@ -1,12 +1,15 @@
 #include "fastredirect/common.h"
 #include "fastredirect/config.h"
 #include "fastredirect/injector.h"
+#include "fastredirect/integrations.h"
 #include "fastredirect/json.h"
 #include "fastredirect/os_loader.h"
 #include "fastredirect/pe_inspector.h"
 #include "fastredirect/pe_patcher.h"
+#include "fastredirect/shell_integration.h"
 #include "fastredirect/ultrafind.h"
 #include "fastredirect/ultrasearch.h"
+#include "fastredirect/watchdog.h"
 #include <MinHook.h>
 #include <cstdio>
 
@@ -224,6 +227,74 @@ int main() {
         std::vector<fr::UltraFindEntry> mock_vec = {vb_mock};
         auto q_fw = fr::UltraSearchEngine::query(mock_vec, "framework:vb6|ddraw");
         CHECK(q_fw.matched_indices.size() == 1, "UltraSearch framework:vb6|ddraw filter matched");
+
+        // 9. v2.0.0: MSHTML/WebView2 detection, ThemePacks, CrashWatchdog, Duplicates, Profiles, URI, Shortcuts
+        CHECK(fr::detect_framework_from_imports({"KERNEL32.dll", "MSHTML.DLL"}) == fr::LegacyFramework::MshtmlIe,
+              "Detected MSHTML/IE framework from MSHTML.DLL");
+        CHECK(fr::detect_framework_from_imports({"KERNEL32.dll", "WebView2Loader.dll"}) == fr::LegacyFramework::WebView2,
+              "Detected WebView2 framework from WebView2Loader.dll");
+
+        CHECK(fr::parse_theme_pack("midnight_oled") == fr::ThemePack::MidnightOled, "Parsed MidnightOled theme pack");
+        CHECK(fr::parse_theme_pack("solarized_dark") == fr::ThemePack::SolarizedDark, "Parsed SolarizedDark theme pack");
+        CHECK(fr::parse_theme_pack("xp_luna_dark") == fr::ThemePack::XpLunaDark, "Parsed XpLunaDark theme pack");
+
+        // Crash-Watchdog startup/reset test
+        std::wstring fake_app = L"C:\\Temp\\fr_watchdog_unit_test.exe";
+        fr::CrashWatchdog::reset(fake_app);
+        bool sm1 = fr::CrashWatchdog::on_startup(fake_app, true);
+        CHECK(!sm1, "CrashWatchdog allows normal launch on first start");
+        fr::CrashWatchdog::mark_healthy(fake_app);
+        fr::CrashWatchdog::reset(fake_app);
+
+        // Duplicate detector test
+        fr::UltraFindEntry d1 = vb_mock; d1.file_size = 65536; d1.info.path = L"C:\\A\\CalcVB6.exe"; d1.lower_path = "c:\\a\\calcvb6.exe";
+        fr::UltraFindEntry d2 = vb_mock; d2.file_size = 65536; d2.info.path = L"C:\\B\\CalcVB6.exe"; d2.lower_path = "c:\\b\\calcvb6.exe";
+        auto dups = fr::UltraFindEngine::find_duplicates({d1, d2});
+        CHECK(dups.size() == 1 && dups[0].entry_indices.size() == 2, "Duplicate detector grouped identical name+size copies");
+
+        // Shareable .frprofile.json export/import roundtrip
+        std::wstring prof_file = std::wstring(tmp_dir) + L"fr_test_app.frprofile.json";
+        fr::AppProfile src_p;
+        src_p.theme_pack = fr::ThemePack::SolarizedDark;
+        src_p.fps_limit = 60;
+        src_p.use_myterms_console = true;
+        std::string pmsg;
+        CHECK(fr::Integrations::export_app_profile("legacy.exe", src_p, prof_file, pmsg), "Exported .frprofile.json");
+        std::string imp_exe;
+        fr::AppProfile imp_p;
+        CHECK(fr::Integrations::import_app_profile(prof_file, imp_exe, imp_p, pmsg) &&
+              imp_exe == "legacy.exe" && imp_p.theme_pack == fr::ThemePack::SolarizedDark &&
+              imp_p.fps_limit == 60 && imp_p.use_myterms_console,
+              "Imported .frprofile.json roundtrip matched");
+        DeleteFileW(prof_file.c_str());
+
+        CHECK(fr::Integrations::community_presets().size() >= 6, "Community classic presets loaded");
+
+        // StarLauncher/StarDesktop catalog JSON export
+        std::wstring cat_file = std::wstring(tmp_dir) + L"fr_test_catalog.json";
+        CHECK(fr::Integrations::export_launcher_catalog({d1}, self_dir + L"\\fastredirect.exe", cat_file, pmsg),
+              "Exported StarLauncher/StarDesktop JSON catalog");
+        DeleteFileW(cat_file.c_str());
+
+        // fastredirect:// URI parser test
+        auto uri = fr::ShellIntegration::parse_uri("fastredirect://launch?path=C%3A%5COld%5CApp.exe&theme=midnight_oled&hud=1&fps=60");
+        CHECK(uri.valid && uri.action == "launch" && uri.params["path"] == "C:\\Old\\App.exe" &&
+              uri.params["theme"] == "midnight_oled" && uri.params["hud"] == "1" && uri.params["fps"] == "60",
+              "Parsed fastredirect:// URI with URL-decoded parameters");
+
+        // Modernized Desktop Shortcut (.lnk) creator test
+        std::wstring lnk_file = std::wstring(tmp_dir) + L"fr_test_shortcut.lnk";
+        std::wstring created_lnk;
+        DeleteFileW(lnk_file.c_str());
+        CHECK(fr::ShellIntegration::create_modernized_shortcut(
+                  gdi_sample, self_dir + L"\\fastredirect.exe", lnk_file, L"--hud", created_lnk, pmsg) &&
+              fr::file_exists_w(lnk_file),
+              "Created modernized .lnk shortcut inheriting target icon");
+        DeleteFileW(lnk_file.c_str());
+
+        // Companion auto-detection test
+        auto comps = fr::Integrations::detect_companions(cfg, self_dir);
+        CHECK(comps.size() >= 8, "Companion auto-discovery checked all 8 ecosystem integrations");
     }
 
     std::printf("Total failures: %d\n", g_failures);

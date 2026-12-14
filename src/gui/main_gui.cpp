@@ -12,12 +12,15 @@
 #include "fastredirect/console_renderer.h"
 #include "fastredirect/dpi_mapper.h"
 #include "fastredirect/injector.h"
+#include "fastredirect/integrations.h"
 #include "fastredirect/os_loader.h"
 #include "fastredirect/pe_inspector.h"
 #include "fastredirect/pe_patcher.h"
+#include "fastredirect/shell_integration.h"
 #include "fastredirect/theme_engine.h"
 #include "fastredirect/ultrafind.h"
 #include "fastredirect/ultrasearch.h"
+#include "fastredirect/watchdog.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -73,14 +76,17 @@ enum ControlIds : int {
     IDC_US_BTN_MFT_C = 1151,
     IDC_US_BTN_FOLDER,
     IDC_US_BTN_RUNNING,
-    IDC_US_BTN_LOAD_IDX,
+    IDC_US_BTN_SHORTCUTS,
+    IDC_US_BTN_SYNC_USN,
+    IDC_US_BTN_DUPLICATES,
     IDC_US_CMB_PRESET,
     IDC_US_EDIT_QUERY,
     IDC_US_LISTVIEW,
     IDC_US_BTN_LAUNCH,
     IDC_US_BTN_LAUNCH_HUD,
     IDC_US_BTN_ATTACH,
-    IDC_US_BTN_OPEN_DIR,
+    IDC_US_BTN_SHORTCUT,
+    IDC_US_BTN_ULTRAV,
     IDC_US_BTN_WRAP,
     IDC_US_BTN_PATCH,
     IDC_US_BTN_UNPATCH,
@@ -91,6 +97,8 @@ enum ControlIds : int {
     IDM_CTX_ATTACH,
     IDM_CTX_OPEN_DIR,
     IDM_CTX_COPY_PATH,
+    IDM_CTX_SHORTCUT,
+    IDM_CTX_ULTRAV,
     IDM_CTX_WRAP,
     IDM_CTX_PATCH,
     IDM_CTX_UNPATCH,
@@ -102,11 +110,13 @@ enum ControlIds : int {
 
     // Config tab controls
     IDC_CFG_BACKEND = 1201,
+    IDC_CFG_THEMEPACK,
     IDC_CFG_BACKDROP,
     IDC_CFG_SMARTDARK,
     IDC_CFG_DPI,
     IDC_CFG_STRENGTH,
     IDC_CFG_THRESHOLD,
+    IDC_CFG_FPSLIMIT,
     IDC_CFG_DOSBOX,
     IDC_CFG_DOSBOX_BROWSE,
     IDC_CFG_OTVDM,
@@ -117,8 +127,14 @@ enum ControlIds : int {
     IDC_CFG_CHK_VSYNC,
     IDC_CFG_CHK_SHIFT,
     IDC_CFG_CHK_MICA_BLEED,
+    IDC_CFG_CHK_MEMDC,
+    IDC_CFG_CHK_WATCHDOG,
+    IDC_CFG_CHK_MYTERMS,
     IDC_CFG_BTN_SAVE,
     IDC_CFG_BTN_RELOAD,
+    IDC_CFG_BTN_EXPORT_PROF,
+    IDC_CFG_BTN_IMPORT_PROF,
+    IDC_CFG_BTN_RESET_WD,
 
     // IFEO tab controls
     IDC_IFEO_LIST = 1301,
@@ -131,6 +147,9 @@ enum ControlIds : int {
     IDC_DIAG_BTN_TEST_DCOMP = 1401,
     IDC_DIAG_BTN_TEST_XP,
     IDC_DIAG_BTN_TEST_CONSOLE,
+    IDC_DIAG_BTN_SHELL_MENU,
+    IDC_DIAG_BTN_SHELL_URI,
+    IDC_DIAG_BTN_EXPORT_CAT,
 
     // Status bar label
     IDC_STATUS = 1500
@@ -202,11 +221,13 @@ struct StudioApp {
     HWND us_list = nullptr;
 
     HWND cfg_backend = nullptr;
+    HWND cfg_themepack = nullptr;
     HWND cfg_backdrop = nullptr;
     HWND cfg_smartdark = nullptr;
     HWND cfg_dpi = nullptr;
     HWND cfg_strength = nullptr;
     HWND cfg_threshold = nullptr;
+    HWND cfg_fpslimit = nullptr;
     HWND cfg_dosbox = nullptr;
     HWND cfg_otvdm = nullptr;
     HWND cfg_darktitle = nullptr;
@@ -215,6 +236,11 @@ struct StudioApp {
     HWND cfg_vsync = nullptr;
     HWND cfg_shift = nullptr;
     HWND cfg_mica_bleed = nullptr;
+    HWND cfg_memdc = nullptr;
+    HWND cfg_watchdog = nullptr;
+    HWND cfg_myterms = nullptr;
+
+    std::vector<fr::CompanionInfo> companions;
 
     HWND ifeo_list = nullptr;
     HWND ifeo_edit = nullptr;
@@ -286,6 +312,18 @@ struct StudioApp {
             case 2: return "system";
             case 3: return "unaware";
             default: return "virtual_dpi_gpu";
+        }
+    }
+
+    std::string combo_themepack(HWND cmb) const {
+        int i = static_cast<int>(SendMessageW(cmb, CB_GETCURSEL, 0, 0));
+        switch (i) {
+            case 1: return "mica_light";
+            case 2: return "midnight_oled";
+            case 3: return "solarized_dark";
+            case 4: return "retro_aero";
+            case 5: return "xp_luna_dark";
+            default: return "win11_dark";
         }
     }
 
@@ -471,6 +509,8 @@ struct StudioApp {
         else if (d.backend == fr::BackendPreference::GdiOnly) bi = 4;
         SendMessageW(cfg_backend, CB_SETCURSEL, bi, 0);
 
+        SendMessageW(cfg_themepack, CB_SETCURSEL, static_cast<int>(d.theme_pack), 0);
+
         int bdi = 0;
         if (d.backdrop == fr::BackdropStyle::MicaAlt) bdi = 1;
         else if (d.backdrop == fr::BackdropStyle::Acrylic) bdi = 2;
@@ -495,6 +535,8 @@ struct StudioApp {
         SetWindowTextW(cfg_strength, num);
         swprintf(num, 32, L"%.2f", static_cast<double>(d.smart_dark_threshold));
         SetWindowTextW(cfg_threshold, num);
+        swprintf(num, 32, L"%d", d.fps_limit);
+        SetWindowTextW(cfg_fpslimit, num);
 
         SetWindowTextW(cfg_dosbox, fr::utf8_to_wide(config.dosbox_path).c_str());
         SetWindowTextW(cfg_otvdm, fr::utf8_to_wide(config.otvdm_path).c_str());
@@ -505,11 +547,15 @@ struct StudioApp {
         SendMessageW(cfg_vsync,      BM_SETCHECK, d.vsync ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_shift,      BM_SETCHECK, config.allow_shift_bypass ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_mica_bleed, BM_SETCHECK, d.mica_client_bleed ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(cfg_memdc,      BM_SETCHECK, d.memdc_vector_replay ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(cfg_watchdog,   BM_SETCHECK, d.safe_mode_watchdog ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(cfg_myterms,    BM_SETCHECK, d.use_myterms_console ? BST_CHECKED : BST_UNCHECKED, 0);
     }
 
     void save_controls_to_config() {
         auto& d = config.defaults;
         d.backend = fr::parse_backend(combo_backend(cfg_backend));
+        d.theme_pack = fr::parse_theme_pack(combo_themepack(cfg_themepack));
         d.backdrop = fr::parse_backdrop(combo_backdrop(cfg_backdrop));
         d.smart_dark = fr::parse_smart_dark(combo_smartdark(cfg_smartdark));
         d.dpi_mode = fr::parse_dpi_mode(combo_dpi(cfg_dpi));
@@ -519,6 +565,8 @@ struct StudioApp {
         d.smart_dark_strength = std::clamp(static_cast<float>(_wtof(buf)), 0.0f, 1.0f);
         GetWindowTextW(cfg_threshold, buf, 64);
         d.smart_dark_threshold = std::clamp(static_cast<float>(_wtof(buf)), 0.0f, 1.0f);
+        GetWindowTextW(cfg_fpslimit, buf, 64);
+        d.fps_limit = std::clamp(_wtoi(buf), 0, 500);
 
         GetWindowTextW(cfg_dosbox, buf, 512);
         config.dosbox_path = fr::wide_to_utf8(buf);
@@ -531,6 +579,9 @@ struct StudioApp {
         d.vsync = SendMessageW(cfg_vsync, BM_GETCHECK, 0, 0) == BST_CHECKED;
         config.allow_shift_bypass = SendMessageW(cfg_shift, BM_GETCHECK, 0, 0) == BST_CHECKED;
         d.mica_client_bleed = SendMessageW(cfg_mica_bleed, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        d.memdc_vector_replay = SendMessageW(cfg_memdc, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        d.safe_mode_watchdog = SendMessageW(cfg_watchdog, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        d.use_myterms_console = SendMessageW(cfg_myterms, BM_GETCHECK, 0, 0) == BST_CHECKED;
 
         if (config.save_to_file(config_path)) {
             set_status(L"Saved configuration to " + config_path);
@@ -559,6 +610,7 @@ struct StudioApp {
         if (tab == 1 && uf_entries.empty()) load_ultrafind_cache_or_samples();
         if (tab == 2) load_config_to_controls();
         if (tab == 3) refresh_ifeo_list();
+        if (tab == 4) companions = fr::Integrations::detect_companions(config, fr::get_module_dir_w());
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 
@@ -619,55 +671,67 @@ struct StudioApp {
         MoveWindow(GetDlgItem(hwnd, IDC_BTN_ADD_IFEO), cx + S(746), ay, S(84),  S(34), TRUE);
 
         // Tab 1: UltraSearch & UltraFind
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_MFT_C),    cx,          top_y, S(156), S(32), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_FOLDER),   cx + S(164), top_y, S(136), S(32), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_RUNNING),  cx + S(308), top_y, S(136), S(32), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LOAD_IDX), cx + S(452), top_y, S(118), S(32), TRUE);
-        int pr_x = cx + S(580);
-        MoveWindow(us_preset, pr_x, top_y + S(3), std::max(S(160), (cx + cw) - pr_x), S(220), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_MFT_C),      cx,          top_y, S(136), S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_FOLDER),     cx + S(142), top_y, S(94),  S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_RUNNING),    cx + S(242), top_y, S(84),  S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_SHORTCUTS),  cx + S(332), top_y, S(86),  S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_SYNC_USN),   cx + S(424), top_y, S(84),  S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_DUPLICATES), cx + S(514), top_y, S(88),  S(32), TRUE);
+        int pr_x = cx + S(608);
+        MoveWindow(us_preset, pr_x, top_y + S(3), std::max(S(130), (cx + cw) - pr_x), S(220), TRUE);
 
         int qy = top_y + S(42);
         MoveWindow(us_query, cx, qy, cw, S(28), TRUE);
         int us_ly = qy + S(52);
         MoveWindow(us_list, cx, us_ly, cw, std::max(S(140), h - us_ly - S(82)), TRUE);
 
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LAUNCH),     cx,          ay, S(140), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LAUNCH_HUD), cx + S(148), ay, S(116), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_ATTACH),     cx + S(272), ay, S(116), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_OPEN_DIR),   cx + S(396), ay, S(104), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_WRAP),       cx + S(508), ay, S(108), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_PATCH),      cx + S(624), ay, S(112), S(34), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_UNPATCH),    cx + S(744), ay, S(106), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LAUNCH),     cx,          ay, S(124), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_LAUNCH_HUD), cx + S(130), ay, S(98),  S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_ATTACH),     cx + S(234), ay, S(96),  S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_SHORTCUT),   cx + S(336), ay, S(100), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_ULTRAV),     cx + S(442), ay, S(106), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_WRAP),       cx + S(554), ay, S(94),  S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_PATCH),      cx + S(654), ay, S(96),  S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_US_BTN_UNPATCH),    cx + S(756), ay, S(94),  S(34), TRUE);
 
         // Tab 2: Profiles & Config
-        int cy = S(114);
+        int cy = S(106);
         int lx = cx + S(18);
-        int fx = cx + S(180);
+        int fx = cx + S(170);
         int fw = S(220);
         MoveWindow(cfg_backend,   fx, cy,          fw, S(180), TRUE);
-        MoveWindow(cfg_backdrop,  fx, cy + S(38),  fw, S(180), TRUE);
-        MoveWindow(cfg_smartdark, fx, cy + S(76),  fw, S(180), TRUE);
-        MoveWindow(cfg_dpi,       fx, cy + S(114), fw, S(180), TRUE);
-        MoveWindow(cfg_strength,  fx, cy + S(152), S(96), S(25), TRUE);
-        MoveWindow(cfg_threshold, fx + S(124), cy + S(152), S(96), S(25), TRUE);
+        MoveWindow(cfg_themepack, fx, cy + S(34),  fw, S(180), TRUE);
+        MoveWindow(cfg_backdrop,  fx, cy + S(68),  fw, S(180), TRUE);
+        MoveWindow(cfg_smartdark, fx, cy + S(102), fw, S(180), TRUE);
+        MoveWindow(cfg_dpi,       fx, cy + S(136), fw, S(180), TRUE);
+        MoveWindow(cfg_strength,  fx, cy + S(170), S(66), S(24), TRUE);
+        MoveWindow(cfg_threshold, fx + S(74),  cy + S(170), S(66), S(24), TRUE);
+        MoveWindow(cfg_fpslimit,  fx + S(150), cy + S(170), S(70), S(24), TRUE);
 
-        int rx = cx + S(440);
-        MoveWindow(cfg_darktitle,  rx, cy,          S(240), S(24), TRUE);
-        MoveWindow(cfg_rounded,    rx, cy + S(32),  S(240), S(24), TRUE);
-        MoveWindow(cfg_dwrite,     rx, cy + S(64),  S(240), S(24), TRUE);
-        MoveWindow(cfg_vsync,      rx, cy + S(96),  S(240), S(24), TRUE);
-        MoveWindow(cfg_shift,      rx, cy + S(128), S(240), S(24), TRUE);
-        MoveWindow(cfg_mica_bleed, rx, cy + S(160), S(240), S(24), TRUE);
+        int rx = cx + S(424);
+        MoveWindow(cfg_darktitle,  rx, cy,          S(230), S(22), TRUE);
+        MoveWindow(cfg_rounded,    rx, cy + S(24),  S(230), S(22), TRUE);
+        MoveWindow(cfg_dwrite,     rx, cy + S(48),  S(230), S(22), TRUE);
+        MoveWindow(cfg_vsync,      rx, cy + S(72),  S(230), S(22), TRUE);
+        MoveWindow(cfg_shift,      rx, cy + S(96),  S(230), S(22), TRUE);
+        MoveWindow(cfg_mica_bleed, rx, cy + S(120), S(230), S(22), TRUE);
+        MoveWindow(cfg_memdc,      rx, cy + S(144), S(230), S(22), TRUE);
+        MoveWindow(cfg_watchdog,   rx, cy + S(168), S(230), S(22), TRUE);
+        MoveWindow(cfg_myterms,    rx, cy + S(192), S(230), S(22), TRUE);
 
-        int emu_y = cy + S(236);
-        int path_w = std::max(S(240), cw - S(310));
-        MoveWindow(cfg_dosbox, fx, emu_y, path_w, S(26), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_CFG_DOSBOX_BROWSE), fx + path_w + S(10), emu_y - S(2), S(90), S(30), TRUE);
-        MoveWindow(cfg_otvdm,  fx, emu_y + S(40), path_w, S(26), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_CFG_OTVDM_BROWSE),  fx + path_w + S(10), emu_y + S(38), S(90), S(30), TRUE);
+        int emu_y = S(380);
+        int path_w = std::max(S(240), cw - S(300));
+        MoveWindow(cfg_dosbox, fx, emu_y, path_w, S(25), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_CFG_DOSBOX_BROWSE), fx + path_w + S(10), emu_y - S(2), S(86), S(28), TRUE);
+        MoveWindow(cfg_otvdm,  fx, emu_y + S(36), path_w, S(25), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_CFG_OTVDM_BROWSE),  fx + path_w + S(10), emu_y + S(34), S(86), S(28), TRUE);
 
-        MoveWindow(GetDlgItem(hwnd, IDC_CFG_BTN_SAVE),   lx, emu_y + S(96), S(180), S(36), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_CFG_BTN_RELOAD), lx + S(192), emu_y + S(96), S(130), S(36), TRUE);
+        int cfg_by = emu_y + S(86);
+        MoveWindow(GetDlgItem(hwnd, IDC_CFG_BTN_SAVE),        lx,          cfg_by, S(162), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_CFG_BTN_RELOAD),      lx + S(170), cfg_by, S(108), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_CFG_BTN_EXPORT_PROF), lx + S(286), cfg_by, S(132), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_CFG_BTN_IMPORT_PROF), lx + S(426), cfg_by, S(132), S(34), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_CFG_BTN_RESET_WD),    lx + S(566), cfg_by, S(136), S(34), TRUE);
 
         // Tab 3: IFEO
         MoveWindow(ifeo_edit, cx + S(16), S(116), S(260), S(28), TRUE);
@@ -676,11 +740,16 @@ struct StudioApp {
         MoveWindow(GetDlgItem(hwnd, IDC_IFEO_BTN_REFRESH), cx + S(596), S(114), S(100), S(32), TRUE);
         MoveWindow(ifeo_list, cx + S(16), S(162), cw - S(32), h - S(220), TRUE);
 
-        // Tab 4: Diagnostics quick launch buttons
-        int dy = S(398);
-        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_DCOMP),   cx + S(16),  dy, S(220), S(36), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_XP),      cx + S(248), dy, S(230), S(36), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_CONSOLE), cx + S(490), dy, S(210), S(36), TRUE);
+        // Tab 4: Diagnostics shell & quick launch buttons
+        int sy_btn = S(462);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_SHELL_MENU),   cx + S(16),  sy_btn, S(200), S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_SHELL_URI),    cx + S(226), sy_btn, S(200), S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_EXPORT_CAT),   cx + S(436), sy_btn, S(210), S(32), TRUE);
+
+        int dy = S(506);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_DCOMP),   cx + S(16),  dy, S(200), S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_XP),      cx + S(226), dy, S(200), S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_CONSOLE), cx + S(436), dy, S(210), S(32), TRUE);
     }
 };
 
@@ -720,8 +789,7 @@ DWORD WINAPI ultrafind_worker_thread(LPVOID param) {
     opts.min_score = 0;
 
     if (req->mode == 0) {
-        payload->entries = fr::UltraFindEngine::scan_volume(req->path.empty() ? L"C:\\" : req->path,
-                                                            opts, &payload->stats);
+        payload->entries = fr::UltraFindEngine::scan_best_available(opts, &payload->stats);
         if (!payload->entries.empty()) {
             payload->saved_index = fr::UltraFindEngine::save_index(
                 fr::UltraFindEngine::default_index_path(), payload->entries);
@@ -732,6 +800,13 @@ DWORD WINAPI ultrafind_worker_thread(LPVOID param) {
             payload->saved_index = fr::UltraFindEngine::save_index(
                 fr::UltraFindEngine::default_index_path(), payload->entries);
         }
+    } else if (req->mode == 3) {
+        payload->entries = fr::UltraFindEngine::scan_shortcuts(opts, &payload->stats);
+    } else if (req->mode == 4) {
+        fr::UltraFindEngine::load_index(fr::UltraFindEngine::default_index_path(), payload->entries);
+        fr::UltraFindEngine::sync_usn_deltas(payload->entries, fr::UltraFindEngine::default_index_path(),
+                                             opts, &payload->stats);
+        payload->saved_index = true;
     } else {
         payload->entries = fr::UltraFindEngine::scan_running_processes(&payload->stats);
     }
@@ -745,8 +820,10 @@ DWORD WINAPI ultrafind_worker_thread(LPVOID param) {
 void start_async_ultrafind(int mode, const std::wstring& path = L"") {
     if (g_app.scanning) return;
     g_app.scanning = true;
-    const wchar_t* msg = (mode == 0) ? L"UltraFind: scanning C:\\ via NTFS MFT (auto-fallback to parallel scan)..."
+    const wchar_t* msg = (mode == 0) ? L"UltraFind: scanning via Everything SDK / NTFS MFT (auto-fallback)..."
                        : (mode == 1) ? L"UltraFind: scanning folder with parallel worker pool..."
+                       : (mode == 3) ? L"UltraFind: resolving Desktop & Start Menu shortcuts..."
+                       : (mode == 4) ? L"UltraFind: syncing NTFS USN Journal live deltas..."
                                      : L"UltraFind: inspecting currently running processes...";
     g_app.set_status(msg);
     auto* req = new UltraFindRequest{g_app.hwnd, mode, path};
@@ -995,10 +1072,12 @@ void create_all_controls(HWND hwnd) {
     make_btn(0, IDC_BTN_ADD_IFEO,         L"+ IFEO",              ButtonKind::Secondary);
 
     // ===== TAB 1: ULTRASEARCH & ULTRAFIND =====
-    make_btn(1, IDC_US_BTN_MFT_C,    L"UltraFind C:\\ (MFT)", ButtonKind::Primary);
-    make_btn(1, IDC_US_BTN_FOLDER,   L"UltraFind Folder...",  ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_RUNNING,  L"Running Processes",    ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_LOAD_IDX, L"Load Index",           ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_MFT_C,      L"UltraFind (Best)",  ButtonKind::Primary);
+    make_btn(1, IDC_US_BTN_FOLDER,     L"Folder...",         ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_RUNNING,    L"Running",           ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_SHORTCUTS,  L"Shortcuts",         ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_SYNC_USN,   L"Sync USN",          ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_DUPLICATES, L"Duplicates",        ButtonKind::Secondary);
 
     g_app.us_preset = make_ctrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_US_CMB_PRESET);
     for (const auto& pr : fr::UltraSearchEngine::builtin_presets()) {
@@ -1009,7 +1088,7 @@ void create_all_controls(HWND hwnd) {
 
     g_app.us_query = make_ctrl(1, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 0, IDC_US_EDIT_QUERY);
     SendMessageW(g_app.us_query, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(L"UltraSearch (Ctrl+Alt+F): bits:32 score>=70 framework:vb6|mfc|ddraw -signed"));
+                 reinterpret_cast<LPARAM>(L"UltraSearch (Ctrl+Alt+F): bits:32 score>=70 framework:vb6|mfc|mshtml -signed"));
 
     // Multi-select enabled (no LVS_SINGLESEL) for bulk batch operations!
     g_app.us_list = make_ctrl(1, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER, 0, IDC_US_LISTVIEW);
@@ -1037,17 +1116,20 @@ void create_all_controls(HWND hwnd) {
     add_us_col(5, L"Status",      74);
     add_us_col(6, L"Path",        320);
 
-    make_btn(1, IDC_US_BTN_LAUNCH,     L"Launch Modernized", ButtonKind::Primary);
-    make_btn(1, IDC_US_BTN_LAUNCH_HUD, L"Launch + HUD",      ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_ATTACH,     L"Hot-Attach Live",   ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_OPEN_DIR,   L"Open Folder",       ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_WRAP,       L"Batch Proxy",       ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_PATCH,      L"Batch Patch",       ButtonKind::Secondary);
-    make_btn(1, IDC_US_BTN_UNPATCH,    L"Batch Unpatch",     ButtonKind::Danger);
+    make_btn(1, IDC_US_BTN_LAUNCH,     L"Launch Modern",   ButtonKind::Primary);
+    make_btn(1, IDC_US_BTN_LAUNCH_HUD, L"Launch + HUD",    ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_ATTACH,     L"Hot-Attach",      ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_SHORTCUT,   L"+ Shortcut",      ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_ULTRAV,     L"UltraView2",      ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_WRAP,       L"Batch Proxy",     ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_PATCH,      L"Batch Patch",     ButtonKind::Secondary);
+    make_btn(1, IDC_US_BTN_UNPATCH,    L"Unpatch",         ButtonKind::Danger);
 
     // ===== TAB 2: PROFILES & CONFIG =====
     g_app.cfg_backend   = make_ctrl(2, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_CFG_BACKEND);
     add_combo_items(g_app.cfg_backend, {L"Auto (Best)", L"DComp + D2D1.1", L"D2D 1.0 (Win7)", L"Direct3D 9 (XP)", L"GDI Styling Only"});
+    g_app.cfg_themepack = make_ctrl(2, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_CFG_THEMEPACK);
+    add_combo_items(g_app.cfg_themepack, {L"Win11 Dark", L"Mica Light", L"Midnight OLED", L"Solarized Dark", L"Retro Aero", L"XP Luna Dark"});
     g_app.cfg_backdrop  = make_ctrl(2, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_CFG_BACKDROP);
     add_combo_items(g_app.cfg_backdrop, {L"Mica", L"Mica Alt", L"Acrylic", L"Dark Solid", L"None"});
     g_app.cfg_smartdark = make_ctrl(2, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_CFG_SMARTDARK);
@@ -1057,20 +1139,27 @@ void create_all_controls(HWND hwnd) {
 
     g_app.cfg_strength  = make_ctrl(2, L"EDIT", L"0.85", WS_BORDER | ES_AUTOHSCROLL, 0, IDC_CFG_STRENGTH);
     g_app.cfg_threshold = make_ctrl(2, L"EDIT", L"0.72", WS_BORDER | ES_AUTOHSCROLL, 0, IDC_CFG_THRESHOLD);
+    g_app.cfg_fpslimit  = make_ctrl(2, L"EDIT", L"0",    WS_BORDER | ES_AUTOHSCROLL, 0, IDC_CFG_FPSLIMIT);
     g_app.cfg_dosbox    = make_ctrl(2, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 0, IDC_CFG_DOSBOX);
     g_app.cfg_otvdm     = make_ctrl(2, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 0, IDC_CFG_OTVDM);
     make_btn(2, IDC_CFG_DOSBOX_BROWSE, L"Browse...", ButtonKind::Secondary);
     make_btn(2, IDC_CFG_OTVDM_BROWSE,  L"Browse...", ButtonKind::Secondary);
 
-    g_app.cfg_darktitle  = make_ctrl(2, L"BUTTON", L"Dark Titlebar & Frame",       BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_DARKTITLE);
+    g_app.cfg_darktitle  = make_ctrl(2, L"BUTTON", L"Dark Titlebar && Frame",      BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_DARKTITLE);
     g_app.cfg_rounded    = make_ctrl(2, L"BUTTON", L"Rounded Window Corners",      BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_ROUNDED);
     g_app.cfg_dwrite     = make_ctrl(2, L"BUTTON", L"DirectWrite Crisp Text",      BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_DWRITE);
     g_app.cfg_vsync      = make_ctrl(2, L"BUTTON", L"GPU VSync Presentation",      BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_VSYNC);
     g_app.cfg_shift      = make_ctrl(2, L"BUTTON", L"Hold Shift to Bypass Hooks",  BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_SHIFT);
     g_app.cfg_mica_bleed = make_ctrl(2, L"BUTTON", L"Mica Client-Area Bleed",      BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MICA_BLEED);
+    g_app.cfg_memdc      = make_ctrl(2, L"BUTTON", L"MemDC Vector/Text Replay",    BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MEMDC);
+    g_app.cfg_watchdog   = make_ctrl(2, L"BUTTON", L"Crash-Watchdog Safe Mode",    BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_WATCHDOG);
+    g_app.cfg_myterms    = make_ctrl(2, L"BUTTON", L"Use MyTerms for Console Apps",BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MYTERMS);
 
-    make_btn(2, IDC_CFG_BTN_SAVE,   L"Save fastredirect.json", ButtonKind::Primary);
-    make_btn(2, IDC_CFG_BTN_RELOAD, L"Reload Config",          ButtonKind::Secondary);
+    make_btn(2, IDC_CFG_BTN_SAVE,        L"Save fastredirect.json", ButtonKind::Primary);
+    make_btn(2, IDC_CFG_BTN_RELOAD,      L"Reload",                 ButtonKind::Secondary);
+    make_btn(2, IDC_CFG_BTN_EXPORT_PROF, L"Export Profile...",      ButtonKind::Secondary);
+    make_btn(2, IDC_CFG_BTN_IMPORT_PROF, L"Import Profile...",      ButtonKind::Secondary);
+    make_btn(2, IDC_CFG_BTN_RESET_WD,    L"Reset Watchdog",         ButtonKind::Danger);
 
     // ===== TAB 3: IFEO AUTO-HOOK =====
     g_app.ifeo_edit = make_ctrl(3, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 0, IDC_IFEO_EDIT_NAME);
@@ -1081,9 +1170,12 @@ void create_all_controls(HWND hwnd) {
     g_app.ifeo_list = make_ctrl(3, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, 0, IDC_IFEO_LIST);
 
     // ===== TAB 4: SYSTEM & DIAGNOSTICS =====
-    make_btn(4, IDC_DIAG_BTN_TEST_DCOMP,   L"Launch DComp + Mica Sample",     ButtonKind::Primary);
-    make_btn(4, IDC_DIAG_BTN_TEST_XP,      L"Launch XP D3D9 + Chrome Sample", ButtonKind::Secondary);
-    make_btn(4, IDC_DIAG_BTN_TEST_CONSOLE, L"Launch GPU Console Sample",      ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_SHELL_MENU,   L"Toggle Explorer Submenu",  ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_SHELL_URI,    L"Toggle fastredirect://",   ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_EXPORT_CAT,   L"Export Launcher Catalog",  ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_TEST_DCOMP,   L"Test DComp + Mica Sample", ButtonKind::Primary);
+    make_btn(4, IDC_DIAG_BTN_TEST_XP,      L"Test XP D3D9 + Chrome",    ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_TEST_CONSOLE, L"Test GPU Console Sample",  ButtonKind::Secondary);
 
     // Status bar
     auto& os = fr::OsLoader::instance();
@@ -1306,37 +1398,37 @@ void paint_main_canvas(HWND hwnd, HDC hdc, int w, int h) {
         DrawTextW(mem, g_app.us_stats_line.c_str(), -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else if (g_app.active_tab == 2) {
         // Config cards
-        RECT card1 = {cx, g_app.S(70), cx + cw, g_app.S(326)};
-        draw_card(mem, card1, L"Default Rendering, Styling & DPI Profile", g_app.res.font_semibold);
+        RECT card1 = {cx, g_app.S(66), cx + cw, g_app.S(330)};
+        draw_card(mem, card1, L"Default Rendering, Theme Packs, DPI & Watchdog Profile", g_app.res.font_semibold);
 
-        RECT card2 = {cx, g_app.S(338), cx + cw, g_app.S(440)};
+        RECT card2 = {cx, g_app.S(340), cx + cw, g_app.S(454)};
         draw_card(mem, card2, L"16-bit DOS & Win16 Emulator Delegation Paths", g_app.res.font_semibold);
 
         SelectObject(mem, g_app.res.font_regular);
         SetTextColor(mem, Palette::TextMuted);
-        int cy = g_app.S(114);
+        int cy = g_app.S(106);
         auto lbl = [&](int x, int y, const wchar_t* t) {
-            RECT r = {x, y + g_app.S(3), x + g_app.S(160), y + g_app.S(24)};
-            DrawTextW(mem, t, -1, &r, DT_LEFT | DT_SINGLELINE);
+            RECT r = {x, y + g_app.S(3), x + g_app.S(152), y + g_app.S(23)};
+            DrawTextW(mem, t, -1, &r, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
         };
         lbl(cx + g_app.S(18), cy,          L"GPU Backend:");
-        lbl(cx + g_app.S(18), cy + g_app.S(38),  L"Window Backdrop:");
-        lbl(cx + g_app.S(18), cy + g_app.S(76),  L"Smart-Dark Mode:");
-        lbl(cx + g_app.S(18), cy + g_app.S(114), L"DPI Strategy:");
-        lbl(cx + g_app.S(18), cy + g_app.S(152), L"Shader Str / Thresh:");
-        lbl(cx + g_app.S(18), cy + g_app.S(236), L"DOSBox-X Path:");
-        lbl(cx + g_app.S(18), cy + g_app.S(276), L"otvdm / winevdm:");
+        lbl(cx + g_app.S(18), cy + g_app.S(34),  L"Theme Pack:");
+        lbl(cx + g_app.S(18), cy + g_app.S(68),  L"Window Backdrop:");
+        lbl(cx + g_app.S(18), cy + g_app.S(102), L"Smart-Dark Mode:");
+        lbl(cx + g_app.S(18), cy + g_app.S(136), L"DPI Strategy:");
+        lbl(cx + g_app.S(18), cy + g_app.S(170), L"Str / Thr / FPS:");
+        lbl(cx + g_app.S(18), g_app.S(380),      L"DOSBox-X Path:");
+        lbl(cx + g_app.S(18), g_app.S(416),      L"otvdm / winevdm:");
     } else if (g_app.active_tab == 3) {
         RECT card = {cx, g_app.S(70), cx + cw, h - g_app.S(40)};
         draw_card(mem, card, L"Registered IFEO Applications (Requires Administrator)", g_app.res.font_semibold);
     } else if (g_app.active_tab == 4) {
-        RECT card1 = {cx, g_app.S(70), cx + cw, g_app.S(342)};
-        draw_card(mem, card1, L"Dynamically Loaded Host Capabilities (Zero Vista+ Static Imports)", g_app.res.font_semibold);
+        RECT card1 = {cx, g_app.S(66), cx + cw, g_app.S(256)};
+        draw_card(mem, card1, L"Host Graphics & OS Capabilities (Zero Vista+ Static Imports)", g_app.res.font_semibold);
 
         auto& os = fr::OsLoader::instance();
         os.ensure_shell_loaded();
         os.ensure_graphics_loaded();
-        std::wstring rt_dir = fr::get_module_dir_w();
 
         struct CapRow { const wchar_t* name; std::wstring detail; bool ok; };
         std::vector<CapRow> rows = {
@@ -1345,24 +1437,18 @@ void paint_main_canvas(HWND hwnd, HDC hdc, int w, int h) {
             {L"Win10/11 DirectComposition + D2D 1.1", os.has_dcomp_d2d() ? L"Available (Hardware / WARP)" : L"Unavailable", os.has_dcomp_d2d()},
             {L"Win7 Direct2D 1.0 + DirectWrite",      os.has_d2d_win7()  ? L"Available (GDI Interop)" : L"Unavailable", os.has_d2d_win7()},
             {L"XP SP3+ Direct3D 9 / 9Ex Backend",     os.has_d3d9()      ? L"Available (D3D9Ex + XP D3D9)" : L"Unavailable", os.has_d3d9()},
-            {L"Win11 DWM Mica / Acrylic Backdrop",    os.has_dwm_mica()  ? L"Available (DWMWA_SYSTEMBACKDROP_TYPE)" : L"Fallback to Win10/XP Chrome", os.has_dwm_mica()},
-            {L"HLSL Shader Compiler (PS 4.0/2.0)",    os.pD3DCompile     ? L"Available (GPU Smart-Dark Shader)" : L"CPU Smart-Dark Fallback", os.pD3DCompile != nullptr},
-            {L"Runtime DLLs (x64 & x86)",             (fr::file_exists_w(rt_dir + L"\\fr_runtime64.dll") &&
-                                                       fr::file_exists_w(rt_dir + L"\\fr_runtime32.dll"))
-                                                      ? L"Both fr_runtime64.dll & fr_runtime32.dll present"
-                                                      : L"Check dist/ runtime DLL staging",
-                                                      fr::file_exists_w(rt_dir + L"\\fr_runtime64.dll") ||
-                                                      fr::file_exists_w(rt_dir + L"\\fr_runtime32.dll")}
+            {L"Win11 Mica / HLSL PS 4.0/2.0",         (os.has_dwm_mica() ? L"Mica + " : L"Fallback + ") +
+                                                      std::wstring(os.pD3DCompile ? L"GPU Smart-Dark Shader" : L"CPU Shader"), os.has_dwm_mica()}
         };
 
-        int y = g_app.S(118);
+        int y = g_app.S(106);
         for (const auto& r : rows) {
             SelectObject(mem, g_app.res.font_semibold);
             SetTextColor(mem, Palette::TextPrimary);
-            RECT nr = {cx + g_app.S(18), y, cx + g_app.S(275), y + g_app.S(22)};
-            DrawTextW(mem, r.name, -1, &nr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT nr = {cx + g_app.S(16), y, cx + g_app.S(265), y + g_app.S(20)};
+            DrawTextW(mem, r.name, -1, &nr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-            RECT badge = {cx + g_app.S(280), y + g_app.S(2), cx + g_app.S(366), y + g_app.S(20)};
+            RECT badge = {cx + g_app.S(272), y + g_app.S(1), cx + g_app.S(346), y + g_app.S(18)};
             draw_rounded_box(mem, badge, 4,
                              r.ok ? RGB(0x16, 0x3A, 0x2B) : RGB(0x3A, 0x2E, 0x1A),
                              r.ok ? Palette::BadgePatched : Palette::ScoreHigh, 1);
@@ -1372,13 +1458,51 @@ void paint_main_canvas(HWND hwnd, HDC hdc, int w, int h) {
 
             SelectObject(mem, g_app.res.font_regular);
             SetTextColor(mem, Palette::TextMuted);
-            RECT dr = {cx + g_app.S(380), y, cx + cw - g_app.S(16), y + g_app.S(22)};
-            DrawTextW(mem, r.detail.c_str(), -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            y += g_app.S(30);
+            RECT dr = {cx + g_app.S(358), y, cx + cw - g_app.S(16), y + g_app.S(20)};
+            DrawTextW(mem, r.detail.c_str(), -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            y += g_app.S(26);
         }
 
-        RECT card2 = {cx, g_app.S(354), cx + cw, g_app.S(454)};
-        draw_card(mem, card2, L"Quick End-to-End Sample Tests", g_app.res.font_semibold);
+        // Companion Integrations card (2-column grid)
+        RECT card2 = {cx, g_app.S(266), cx + cw, g_app.S(416)};
+        draw_card(mem, card2, L"Companion Integrations & Shell Registration", g_app.res.font_semibold);
+
+        int col_w = (cw - g_app.S(40)) / 2;
+        for (size_t i = 0; i < g_app.companions.size() && i < 8; ++i) {
+            const auto& c = g_app.companions[i];
+            int col = static_cast<int>(i % 2);
+            int row = static_cast<int>(i / 2);
+            int ix = cx + g_app.S(16) + col * (col_w + g_app.S(12));
+            int iy = g_app.S(304) + row * g_app.S(25);
+
+            SelectObject(mem, g_app.res.font_semibold);
+            SetTextColor(mem, Palette::TextPrimary);
+            RECT nr = {ix, iy, ix + g_app.S(112), iy + g_app.S(20)};
+            std::wstring nm = fr::utf8_to_wide(c.name);
+            DrawTextW(mem, nm.c_str(), -1, &nr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            RECT bdg = {ix + g_app.S(116), iy + g_app.S(1), ix + g_app.S(172), iy + g_app.S(18)};
+            COLORREF bgc = c.live_running ? RGB(0x10, 0x3D, 0x4A) : (c.available ? RGB(0x16, 0x3A, 0x2B) : RGB(0x2A, 0x2A, 0x30));
+            COLORREF fgc = c.live_running ? Palette::AccentCyan : (c.available ? Palette::BadgePatched : Palette::TextMuted);
+            draw_rounded_box(mem, bdg, 4, bgc, fgc, 1);
+            SelectObject(mem, g_app.res.font_small);
+            SetTextColor(mem, fgc);
+            DrawTextW(mem, c.live_running ? L"LIVE" : (c.available ? L"READY" : L"NONE"),
+                      -1, &bdg, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+            SetTextColor(mem, Palette::TextMuted);
+            RECT dr = {ix + g_app.S(180), iy, ix + col_w, iy + g_app.S(20)};
+            std::wstring det = fr::utf8_to_wide(c.detail);
+            DrawTextW(mem, det.c_str(), -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+
+        RECT card3 = {cx, g_app.S(426), cx + cw, g_app.S(550)};
+        std::wstring shell_hdr = L"Shell Hooks (Explorer: " +
+                                 std::wstring(fr::ShellIntegration::is_explorer_context_menu_registered() ? L"ON" : L"OFF") +
+                                 L" | fastredirect://: " +
+                                 std::wstring(fr::ShellIntegration::is_uri_protocol_registered() ? L"ON" : L"OFF") +
+                                 L") & Sample Verification";
+        draw_card(mem, card3, shell_hdr.c_str(), g_app.res.font_semibold);
     }
 
     BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
@@ -1523,6 +1647,8 @@ void show_us_context_menu(HWND hwnd) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_CTX_OPEN_DIR,   L"Open Containing Folder");
     AppendMenuW(menu, MF_STRING, IDM_CTX_COPY_PATH,  L"Copy Full Path");
+    AppendMenuW(menu, MF_STRING, IDM_CTX_SHORTCUT,   L"Create Modernized Desktop Shortcut");
+    AppendMenuW(menu, MF_STRING, IDM_CTX_ULTRAV,     L"Deploy UltraView2 Bridge (WebView2/MSHTML)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     std::wstring n_suffix = (items.size() > 1) ? (L" (" + std::to_wstring(items.size()) + L" selected)") : L"";
     AppendMenuW(menu, MF_STRING, IDM_CTX_WRAP,       (L"Deploy Proxy (version.dll)" + n_suffix).c_str());
@@ -1557,6 +1683,7 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_app.start_in_tray) {
                 add_tray_icon(hwnd);
             }
+            SetTimer(hwnd, 203, 15000, nullptr); // Background USN Journal delta sync when in tray
             if (!g_app.screenshot_path.empty()) {
                 SetTimer(hwnd, 201, 450, nullptr);
             }
@@ -1591,6 +1718,10 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 save_window_screenshot_bmp(hwnd, g_app.screenshot_path);
             } else if (wp == 202) {
                 DestroyWindow(hwnd);
+            } else if (wp == 203) {
+                if (g_app.tray_active && !IsWindowVisible(hwnd) && !g_app.scanning && !g_app.uf_entries.empty()) {
+                    start_async_ultrafind(4);
+                }
             }
             return 0;
         case WM_GETMINMAXINFO: {
@@ -1775,17 +1906,23 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
 
             // UltraFind & UltraSearch toolbar actions
-            if (id == IDC_US_BTN_MFT_C)   { start_async_ultrafind(0, L"C:\\"); return 0; }
-            if (id == IDC_US_BTN_FOLDER)  { browse_folder_and_ultrafind(hwnd); return 0; }
-            if (id == IDC_US_BTN_RUNNING) { start_async_ultrafind(2); return 0; }
-            if (id == IDC_US_BTN_LOAD_IDX) {
-                fr::UltraFindStats st;
-                if (fr::UltraFindEngine::load_index(fr::UltraFindEngine::default_index_path(), g_app.uf_entries, &st)) {
-                    g_app.uf_source = "Index Cache (" + std::to_string(g_app.uf_entries.size()) + " apps)";
-                    g_app.run_ultrasearch_query();
-                    g_app.set_status(L"Loaded cached UltraFind index (" + std::to_wstring(g_app.uf_entries.size()) + L" apps).");
+            if (id == IDC_US_BTN_MFT_C)     { start_async_ultrafind(0, L"C:\\"); return 0; }
+            if (id == IDC_US_BTN_FOLDER)    { browse_folder_and_ultrafind(hwnd); return 0; }
+            if (id == IDC_US_BTN_RUNNING)   { start_async_ultrafind(2); return 0; }
+            if (id == IDC_US_BTN_SHORTCUTS) { start_async_ultrafind(3); return 0; }
+            if (id == IDC_US_BTN_SYNC_USN)  { start_async_ultrafind(4); return 0; }
+            if (id == IDC_US_BTN_DUPLICATES) {
+                auto groups = fr::UltraFindEngine::find_duplicates(g_app.uf_entries);
+                if (groups.empty()) {
+                    g_app.set_status(L"No duplicate executables found in the current index.");
                 } else {
-                    g_app.set_status(L"No cached ultrafind.idx found yet — click UltraFind C:\\ (MFT) or Folder.");
+                    std::wstring q = L"name:" + fr::utf8_to_wide(groups.front().filename);
+                    SetWindowTextW(g_app.us_query, q.c_str());
+                    g_app.run_ultrasearch_query();
+                    g_app.set_status(L"Found " + std::to_wstring(groups.size()) +
+                                     L" duplicate group(s) — showing top duplicate: " +
+                                     fr::utf8_to_wide(groups.front().filename) + L" (" +
+                                     std::to_wstring(groups.front().entry_indices.size()) + L" copies).");
                 }
                 return 0;
             }
@@ -1803,8 +1940,8 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
             // UltraSearch result actions (including multi-select batch ops & live hot-attach)
             if (id == IDC_US_BTN_LAUNCH || id == IDC_US_BTN_LAUNCH_HUD || id == IDC_US_BTN_ATTACH ||
-                id == IDC_US_BTN_OPEN_DIR || id == IDC_US_BTN_WRAP || id == IDC_US_BTN_PATCH ||
-                id == IDC_US_BTN_UNPATCH || (id >= IDM_CTX_LAUNCH && id <= IDM_CTX_IFEO)) {
+                id == IDC_US_BTN_SHORTCUT || id == IDC_US_BTN_ULTRAV || id == IDC_US_BTN_WRAP ||
+                id == IDC_US_BTN_PATCH || id == IDC_US_BTN_UNPATCH || (id >= IDM_CTX_LAUNCH && id <= IDM_CTX_IFEO)) {
                 auto items = g_app.selected_us_items();
                 if (items.empty()) {
                     g_app.set_status(L"Select one or more items from UltraSearch results first.");
@@ -1821,7 +1958,13 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         fr::ConsoleRunOptions copts;
                         copts.exe_path = r.path;
                         copts.profile = g_app.config.resolve_for_exe(r.path);
-                        fr::run_gpu_console(copts);
+                        std::string mmsg;
+                        if (copts.profile.use_myterms_console &&
+                            fr::Integrations::launch_in_myterms(r.path, L"", g_app.config, rt_dir, mmsg)) {
+                            g_app.set_status(fr::utf8_to_wide(mmsg));
+                        } else {
+                            fr::run_gpu_console(copts);
+                        }
                     } else {
                         fr::LaunchOptions opts;
                         opts.exe_path = r.path;
@@ -1836,7 +1979,7 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     DWORD pid = us_item->running_pid ? us_item->running_pid
                                                      : fr::find_running_pid_by_name(r.path);
                     if (pid == 0) {
-                        g_app.set_status(L"Process is not currently running — click Launch Modernized or Running Processes.");
+                        g_app.set_status(L"Process is not currently running — click Launch Modern or Running.");
                         return 0;
                     }
                     std::string msg;
@@ -1844,7 +1987,22 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     g_app.set_status(fr::utf8_to_wide(msg));
                     return 0;
                 }
-                if (id == IDC_US_BTN_OPEN_DIR || id == IDM_CTX_OPEN_DIR) {
+                if (id == IDC_US_BTN_SHORTCUT || id == IDM_CTX_SHORTCUT) {
+                    std::wstring cli = rt_dir + L"\\fastredirect.exe";
+                    if (!fr::file_exists_w(cli)) cli = rt_dir + L"\\fastredirect32.exe";
+                    std::wstring created;
+                    std::string msg;
+                    fr::ShellIntegration::create_modernized_shortcut(r.path, cli, L"", L"", created, msg);
+                    g_app.set_status(fr::utf8_to_wide(msg));
+                    return 0;
+                }
+                if (id == IDC_US_BTN_ULTRAV || id == IDM_CTX_ULTRAV) {
+                    std::string msg;
+                    fr::Integrations::deploy_ultraview2_bridge(r.path, rt_dir, g_app.config, msg);
+                    g_app.set_status(fr::utf8_to_wide(msg));
+                    return 0;
+                }
+                if (id == IDM_CTX_OPEN_DIR) {
                     std::wstring arg = L"/select,\"" + r.path + L"\"";
                     ShellExecuteW(hwnd, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOW);
                     return 0;
@@ -1945,6 +2103,50 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.set_status(L"Reloaded configuration from " + g_app.config_path);
                 return 0;
             }
+            if (id == IDC_CFG_BTN_EXPORT_PROF) {
+                wchar_t file[MAX_PATH * 2] = L"default.frprofile.json";
+                OPENFILENAMEW ofn = {};
+                ofn.lStructSize = sizeof(ofn);
+                ofn.hwndOwner = hwnd;
+                ofn.lpstrFilter = L"FastRedirect Profile (*.frprofile.json)\0*.frprofile.json\0All Files\0*.*\0";
+                ofn.lpstrFile = file;
+                ofn.nMaxFile = static_cast<DWORD>(sizeof(file) / sizeof(wchar_t));
+                ofn.lpstrDefExt = L"json";
+                ofn.Flags = OFN_OVERWRITEPROMPT;
+                if (GetSaveFileNameW(&ofn)) {
+                    std::string msg;
+                    fr::Integrations::export_app_profile("default", g_app.config.defaults, file, msg);
+                    g_app.set_status(fr::utf8_to_wide(msg));
+                }
+                return 0;
+            }
+            if (id == IDC_CFG_BTN_IMPORT_PROF) {
+                wchar_t file[MAX_PATH * 2] = {};
+                OPENFILENAMEW ofn = {};
+                ofn.lStructSize = sizeof(ofn);
+                ofn.hwndOwner = hwnd;
+                ofn.lpstrFilter = L"FastRedirect Profile (*.frprofile.json;*.json)\0*.frprofile.json;*.json\0All Files\0*.*\0";
+                ofn.lpstrFile = file;
+                ofn.nMaxFile = static_cast<DWORD>(sizeof(file) / sizeof(wchar_t));
+                ofn.Flags = OFN_FILEMUSTEXIST;
+                if (GetOpenFileNameW(&ofn)) {
+                    std::string app_name, msg;
+                    fr::AppProfile prof;
+                    if (fr::Integrations::import_app_profile(file, app_name, prof, msg)) {
+                        if (app_name == "default") g_app.config.defaults = prof;
+                        else g_app.config.apps[app_name] = prof;
+                        g_app.config.save_to_file(g_app.config_path);
+                        g_app.load_config_to_controls();
+                    }
+                    g_app.set_status(fr::utf8_to_wide(msg));
+                }
+                return 0;
+            }
+            if (id == IDC_CFG_BTN_RESET_WD) {
+                fr::CrashWatchdog::reset();
+                g_app.set_status(L"Crash-Watchdog Safe Mode history cleared for all apps.");
+                return 0;
+            }
 
             // IFEO tab buttons
             if (id == IDC_IFEO_BTN_REFRESH) { g_app.refresh_ifeo_list(); return 0; }
@@ -1974,7 +2176,54 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
 
-            // Diagnostics quick tests
+            // Diagnostics shell integration & quick tests
+            if (id == IDC_DIAG_BTN_SHELL_MENU) {
+                std::string msg;
+                if (fr::ShellIntegration::is_explorer_context_menu_registered()) {
+                    fr::ShellIntegration::unregister_explorer_context_menu(msg);
+                } else {
+                    std::wstring cli = rt_dir + L"\\fastredirect.exe";
+                    if (!fr::file_exists_w(cli)) cli = rt_dir + L"\\fastredirect32.exe";
+                    std::wstring ico = fr::file_exists_w(rt_dir + L"\\fastredirect.ico") ? (rt_dir + L"\\fastredirect.ico") : cli;
+                    fr::ShellIntegration::register_explorer_context_menu(cli, fr::get_exe_path_w(), ico, msg);
+                }
+                g_app.set_status(fr::utf8_to_wide(msg));
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (id == IDC_DIAG_BTN_SHELL_URI) {
+                std::string msg;
+                if (fr::ShellIntegration::is_uri_protocol_registered()) {
+                    fr::ShellIntegration::unregister_uri_protocol(msg);
+                } else {
+                    std::wstring cli = rt_dir + L"\\fastredirect.exe";
+                    if (!fr::file_exists_w(cli)) cli = rt_dir + L"\\fastredirect32.exe";
+                    std::wstring ico = fr::file_exists_w(rt_dir + L"\\fastredirect.ico") ? (rt_dir + L"\\fastredirect.ico") : cli;
+                    fr::ShellIntegration::register_uri_protocol(cli, ico, msg);
+                }
+                g_app.set_status(fr::utf8_to_wide(msg));
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (id == IDC_DIAG_BTN_EXPORT_CAT) {
+                wchar_t file[MAX_PATH * 2] = L"fastredirect_catalog.json";
+                OPENFILENAMEW ofn = {};
+                ofn.lStructSize = sizeof(ofn);
+                ofn.hwndOwner = hwnd;
+                ofn.lpstrFilter = L"JSON Catalog (*.json)\0*.json\0All Files\0*.*\0";
+                ofn.lpstrFile = file;
+                ofn.nMaxFile = static_cast<DWORD>(sizeof(file) / sizeof(wchar_t));
+                ofn.lpstrDefExt = L"json";
+                ofn.Flags = OFN_OVERWRITEPROMPT;
+                if (GetSaveFileNameW(&ofn)) {
+                    std::wstring cli = rt_dir + L"\\fastredirect.exe";
+                    if (!fr::file_exists_w(cli)) cli = rt_dir + L"\\fastredirect32.exe";
+                    std::string msg;
+                    fr::Integrations::export_launcher_catalog(g_app.uf_entries, cli, file, msg);
+                    g_app.set_status(fr::utf8_to_wide(msg));
+                }
+                return 0;
+            }
             if (id == IDC_DIAG_BTN_TEST_DCOMP) {
                 fr::LaunchOptions opts;
                 opts.exe_path = rt_dir + L"\\samples\\legacy_gdi_app32.exe";

@@ -27,7 +27,11 @@ Assert-True ($LASTEXITCODE -eq 0) "fastredirect scan succeeded"
 
 Write-Host "`n=== 3. XP ABI Static Import Audit (Zero Vista+ Static DLLs) ===" -ForegroundColor Cyan
 $forbidden = @('dwmapi.dll','d2d1.dll','dwrite.dll','dcomp.dll','d3d11.dll','dxgi.dll','d3d9.dll','shcore.dll','uxtheme.dll','api-ms-win-crt','ucrtbase.dll','vcruntime')
-$bins = Get-ChildItem $dist -Recurse -Include *.exe,*.dll | Where-Object { $_.DirectoryName -notlike "*\samples*" }
+$bins = Get-ChildItem $dist -Recurse -Include *.exe,*.dll | Where-Object {
+    $_.DirectoryName -notlike "*\samples*" -and
+    $_.DirectoryName -notlike "*\ultraview2*" -and
+    $_.Name -notlike "Everything*.dll"
+}
 foreach ($b in $bins) {
     $dump = & $objdump -p $b.FullName
     $dlls = ($dump | Select-String "DLL Name:") -replace '.*DLL Name:\s*', ''
@@ -46,14 +50,16 @@ $tmp = Join-Path $env:TEMP "fr_e2e_verify"
 if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
-Write-Host "`n=== 4. Live E2E: 64-bit Win11 DComp+D2D1.1+DirectWrite Injection ===" -ForegroundColor Cyan
+Write-Host "`n=== 4. Live E2E: 64-bit Win11 DComp+D2D1.1+DirectWrite + ThemePack + FPS Cap ===" -ForegroundColor Cyan
 $logA = Join-Path $tmp "test_dcomp64.log"
 $env:FR_LOG_FILE = $logA
-& "$dist\fastredirect.exe" launch "$dist\samples\legacy_gdi_app64.exe" --auto-exit-ms=900 --backend dcomp --backdrop mica --wait
+& "$dist\fastredirect.exe" launch "$dist\samples\legacy_gdi_app64.exe" --auto-exit-ms=900 --backend dcomp --backdrop mica --theme midnight_oled --fps 60 --wait
 Assert-True ($LASTEXITCODE -eq 0) "64-bit DComp launch exited cleanly"
 $txtA = if (Test-Path $logA) { Get-Content $logA -Raw } else { "" }
 Write-Host $txtA
 Assert-True ($txtA -match "Initialized DComp\+D2D1\.1\+DirectWrite") "DComp+D2D1.1+DirectWrite backend initialized"
+Assert-True ($txtA -match "theme=midnight_oled") "Midnight OLED ThemePack applied"
+Assert-True ($txtA -match "fps=60") "FPS cap 60 applied"
 Assert-True ($txtA -match "First GPU frame presented") "First GPU frame presented via DComp+D2D1.1"
 
 Write-Host "`n=== 5. Live E2E: Cross-Bitness 32-bit x86 + Direct3D9-XP + Custom XP Chrome ===" -ForegroundColor Cyan
@@ -144,6 +150,42 @@ Write-Host "`n=== 12. Live E2E: Studio Tray Mode & Ctrl+Alt+F Hotkey ===" -Foreg
 $env:FR_LOG_FILE = ""
 $trayProc = Start-Process -FilePath "$dist\fastredirect_ui.exe" -ArgumentList "--tray --auto-exit-ms=650" -PassThru -Wait
 Assert-True ($trayProc.ExitCode -eq 0) "FastRedirect Studio --tray mode started and exited cleanly"
+
+Write-Host "`n=== 13. Live E2E: v2.0.0 CLI Integrations (UltraView2, Shortcuts, Catalog, Profiles, Stdout, Watchdog) ===" -ForegroundColor Cyan
+$usStd = & "$dist\fastredirect.exe" ultrasearch "bits:32" --index "$ufIdx" --stdout | Out-String
+Assert-True ($LASTEXITCODE -eq 0 -and $usStd -match "legacy_gdi_app32\.exe") "ultrasearch --stdout outputs clean raw paths"
+
+$catOut = Join-Path $tmp "starlauncher_catalog.json"
+& "$dist\fastredirect.exe" export-catalog "$catOut" --index "$ufIdx"
+Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path $catOut) -and ((Get-Content $catOut -Raw) -match "fastredirect://launch")) "export-catalog generated StarLauncher/StarDesktop JSON"
+
+$lnkOut = Join-Path $tmp "legacy_gdi_app32.lnk"
+& "$dist\fastredirect.exe" shortcut "$dist\samples\legacy_gdi_app32.exe" "$lnkOut"
+Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path $lnkOut)) "shortcut created modernized .lnk file"
+
+$uvDir = Join-Path $tmp "uv_test_app"
+New-Item -ItemType Directory -Force -Path $uvDir | Out-Null
+Copy-Item "$dist\samples\legacy_gdi_app64.exe" "$uvDir\legacy_gdi_app64.exe" -Force
+& "$dist\fastredirect.exe" ultraview "$uvDir\legacy_gdi_app64.exe"
+Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path "$uvDir\WebView2Loader.dll")) "ultraview deployed bitness-matched UltraView2 bridge DLLs"
+
+$profOut = Join-Path $tmp "sample.frprofile.json"
+& "$dist\fastredirect.exe" profile export legacy_gdi_app32.exe "$profOut"
+Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path $profOut)) "profile export created .frprofile.json"
+& "$dist\fastredirect.exe" profile presets | Out-Null
+Assert-True ($LASTEXITCODE -eq 0) "profile presets listed community classics"
+
+& "$dist\fastredirect.exe" shell status | Out-Null
+Assert-True ($LASTEXITCODE -eq 0) "shell status succeeded"
+
+& "$dist\fastredirect.exe" watchdog reset | Out-Null
+Assert-True ($LASTEXITCODE -eq 0) "watchdog reset succeeded"
+
+& "$dist\fastredirect.exe" ultrafind --shortcuts --no-save | Out-Null
+Assert-True ($LASTEXITCODE -eq 0) "ultrafind --shortcuts resolved Desktop/Start Menu shortcuts"
+
+& "$dist\fastredirect.exe" ultrafind --duplicates --index "$ufIdx" | Out-Null
+Assert-True ($LASTEXITCODE -eq 0) "ultrafind --duplicates executed cleanly"
 
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 Write-Host "`n=== Verification Summary: $fails failure(s) ===" -ForegroundColor $(if ($fails -eq 0) { "Green" } else { "Red" })

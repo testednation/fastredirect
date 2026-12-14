@@ -26,6 +26,8 @@ const char* to_string(LegacyFramework f) {
         case LegacyFramework::LegacyQt: return "LegacyQt";
         case LegacyFramework::TclTk: return "Tcl/Tk";
         case LegacyFramework::DotNetWinForms: return "WinForms/.NET";
+        case LegacyFramework::MshtmlIe: return "MSHTML/IE";
+        case LegacyFramework::WebView2: return "WebView2";
     }
     return "None";
 }
@@ -38,6 +40,11 @@ LegacyFramework detect_framework_from_imports(const std::vector<std::string>& im
         if (low.find("ddraw") != std::string::npos || low.find("d3d8") != std::string::npos ||
             low.find("d3dim") != std::string::npos)
             return LegacyFramework::DirectDraw;
+        if (low.find("webview2loader") != std::string::npos)
+            return LegacyFramework::WebView2;
+        if (low.find("mshtml") != std::string::npos || low.find("shdocvw") != std::string::npos ||
+            low.find("ieframe") != std::string::npos)
+            return LegacyFramework::MshtmlIe;
         if (low.rfind("mfc", 0) == 0 && low.find(".dll") != std::string::npos)
             return LegacyFramework::MfcClassic;
         if (low.find("borlndmm") != std::string::npos || low.rfind("vcl", 0) == 0 ||

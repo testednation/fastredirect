@@ -45,6 +45,18 @@ const char* to_string(DpiMode d) {
     return "virtual_dpi_gpu";
 }
 
+const char* to_string(ThemePack t) {
+    switch (t) {
+        case ThemePack::Win11Dark: return "win11_dark";
+        case ThemePack::MicaLight: return "mica_light";
+        case ThemePack::MidnightOled: return "midnight_oled";
+        case ThemePack::SolarizedDark: return "solarized_dark";
+        case ThemePack::RetroAero: return "retro_aero";
+        case ThemePack::XpLunaDark: return "xp_luna_dark";
+    }
+    return "win11_dark";
+}
+
 BackendPreference parse_backend(const std::string& s) {
     auto v = to_lower_a(s);
     if (v == "dcomp" || v == "dcomp_d2d" || v == "d2d11") return BackendPreference::DCompD2D;
@@ -81,6 +93,16 @@ DpiMode parse_dpi_mode(const std::string& s) {
     return DpiMode::VirtualDpiGpu;
 }
 
+ThemePack parse_theme_pack(const std::string& s) {
+    auto v = to_lower_a(s);
+    if (v == "mica_light" || v == "light") return ThemePack::MicaLight;
+    if (v == "midnight_oled" || v == "oled") return ThemePack::MidnightOled;
+    if (v == "solarized_dark" || v == "solarized") return ThemePack::SolarizedDark;
+    if (v == "retro_aero" || v == "aero") return ThemePack::RetroAero;
+    if (v == "xp_luna_dark" || v == "luna") return ThemePack::XpLunaDark;
+    return ThemePack::Win11Dark;
+}
+
 namespace {
 
 Json profile_to_json(const AppProfile& p) {
@@ -90,20 +112,25 @@ Json profile_to_json(const AppProfile& p) {
     j["backdrop"] = to_string(p.backdrop);
     j["smart_dark"] = to_string(p.smart_dark);
     j["dpi_mode"] = to_string(p.dpi_mode);
+    j["theme_pack"] = to_string(p.theme_pack);
     j["dark_titlebar"] = p.dark_titlebar;
     j["rounded_corners"] = p.rounded_corners;
     j["force_xp_chrome"] = p.force_xp_chrome;
     j["gdi_translation"] = p.gdi_translation;
     j["directwrite_text"] = p.directwrite_text;
+    j["memdc_vector_replay"] = p.memdc_vector_replay;
     j["vsync"] = p.vsync;
     j["show_hud"] = p.show_hud;
     j["auto_framework_presets"] = p.auto_framework_presets;
+    j["safe_mode_watchdog"] = p.safe_mode_watchdog;
+    j["fps_limit"] = p.fps_limit;
     j["smart_dark_strength"] = static_cast<double>(p.smart_dark_strength);
     j["smart_dark_threshold"] = static_cast<double>(p.smart_dark_threshold);
     j["mica_client_bleed"] = p.mica_client_bleed;
     j["console_font"] = p.console_font;
     j["console_font_size"] = p.console_font_size;
     j["console_crt_shader"] = p.console_crt_shader;
+    j["use_myterms_console"] = p.use_myterms_console;
     return j;
 }
 
@@ -114,20 +141,25 @@ void apply_profile_json(const Json& j, AppProfile& p) {
     if (j.has("backdrop")) p.backdrop = parse_backdrop(j.get("backdrop").as_string("mica"));
     if (j.has("smart_dark")) p.smart_dark = parse_smart_dark(j.get("smart_dark").as_string("syscolor_and_shader"));
     if (j.has("dpi_mode")) p.dpi_mode = parse_dpi_mode(j.get("dpi_mode").as_string("virtual_dpi_gpu"));
+    if (j.has("theme_pack")) p.theme_pack = parse_theme_pack(j.get("theme_pack").as_string("win11_dark"));
     if (j.has("dark_titlebar")) p.dark_titlebar = j.get("dark_titlebar").as_bool(p.dark_titlebar);
     if (j.has("rounded_corners")) p.rounded_corners = j.get("rounded_corners").as_bool(p.rounded_corners);
     if (j.has("force_xp_chrome")) p.force_xp_chrome = j.get("force_xp_chrome").as_bool(p.force_xp_chrome);
     if (j.has("gdi_translation")) p.gdi_translation = j.get("gdi_translation").as_bool(p.gdi_translation);
     if (j.has("directwrite_text")) p.directwrite_text = j.get("directwrite_text").as_bool(p.directwrite_text);
+    if (j.has("memdc_vector_replay")) p.memdc_vector_replay = j.get("memdc_vector_replay").as_bool(p.memdc_vector_replay);
     if (j.has("vsync")) p.vsync = j.get("vsync").as_bool(p.vsync);
     if (j.has("show_hud")) p.show_hud = j.get("show_hud").as_bool(p.show_hud);
     if (j.has("auto_framework_presets")) p.auto_framework_presets = j.get("auto_framework_presets").as_bool(p.auto_framework_presets);
+    if (j.has("safe_mode_watchdog")) p.safe_mode_watchdog = j.get("safe_mode_watchdog").as_bool(p.safe_mode_watchdog);
+    if (j.has("fps_limit")) p.fps_limit = j.get("fps_limit").as_int(p.fps_limit);
     if (j.has("smart_dark_strength")) p.smart_dark_strength = static_cast<float>(j.get("smart_dark_strength").as_double(p.smart_dark_strength));
     if (j.has("smart_dark_threshold")) p.smart_dark_threshold = static_cast<float>(j.get("smart_dark_threshold").as_double(p.smart_dark_threshold));
     if (j.has("mica_client_bleed")) p.mica_client_bleed = j.get("mica_client_bleed").as_bool(p.mica_client_bleed);
     if (j.has("console_font")) p.console_font = j.get("console_font").as_string(p.console_font);
     if (j.has("console_font_size")) p.console_font_size = j.get("console_font_size").as_int(p.console_font_size);
     if (j.has("console_crt_shader")) p.console_crt_shader = j.get("console_crt_shader").as_bool(p.console_crt_shader);
+    if (j.has("use_myterms_console")) p.use_myterms_console = j.get("use_myterms_console").as_bool(p.use_myterms_console);
 }
 
 void apply_env_overrides(AppProfile& p) {
@@ -144,6 +176,12 @@ void apply_env_overrides(AppProfile& p) {
     if (GetEnvironmentVariableA("FR_DPI_MODE", buf, sizeof(buf)) > 0) {
         p.dpi_mode = parse_dpi_mode(buf);
     }
+    if (GetEnvironmentVariableA("FR_THEME", buf, sizeof(buf)) > 0) {
+        p.theme_pack = parse_theme_pack(buf);
+    }
+    if (GetEnvironmentVariableA("FR_FPS_LIMIT", buf, sizeof(buf)) > 0) {
+        p.fps_limit = std::atoi(buf);
+    }
     if (GetEnvironmentVariableA("FR_FORCE_XP_CHROME", buf, sizeof(buf)) > 0) {
         p.force_xp_chrome = (std::string(buf) == "1" || to_lower_a(buf) == "true");
     }
@@ -157,13 +195,37 @@ void apply_env_overrides(AppProfile& p) {
 
 } // namespace
 
+Json AppProfile::to_json() const {
+    return profile_to_json(*this);
+}
+
+AppProfile AppProfile::from_json(const Json& j) {
+    AppProfile p;
+    apply_profile_json(j, p);
+    return p;
+}
+
+std::wstring GlobalConfig::default_user_config_path() {
+    wchar_t appdata[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+    if (n > 0 && n < MAX_PATH - 32) {
+        std::wstring dir = std::wstring(appdata, n) + L"\\FastRedirect";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        return dir + L"\\fastredirect.json";
+    }
+    return get_module_dir_w() + L"\\fastredirect.json";
+}
+
 Json GlobalConfig::to_json() const {
     Json root = Json::object();
-    root["version"] = 1;
+    root["version"] = 2;
     root["allow_shift_bypass"] = allow_shift_bypass;
     root["log_level"] = static_cast<int>(log_level);
     root["dosbox_path"] = dosbox_path;
     root["otvdm_path"] = otvdm_path;
+    root["ultraview2_path"] = ultraview2_path;
+    root["myterms_path"] = myterms_path;
+    root["dgvoodoo_path"] = dgvoodoo_path;
 
     Json excl = Json::array();
     for (const auto& e : extra_exclusions) excl.push_back(e);
@@ -186,6 +248,9 @@ GlobalConfig GlobalConfig::from_json(const Json& j) {
     if (j.has("log_level")) cfg.log_level = static_cast<LogLevel>(j.get("log_level").as_int(1));
     if (j.has("dosbox_path")) cfg.dosbox_path = j.get("dosbox_path").as_string("");
     if (j.has("otvdm_path")) cfg.otvdm_path = j.get("otvdm_path").as_string("");
+    if (j.has("ultraview2_path")) cfg.ultraview2_path = j.get("ultraview2_path").as_string("");
+    if (j.has("myterms_path")) cfg.myterms_path = j.get("myterms_path").as_string("");
+    if (j.has("dgvoodoo_path")) cfg.dgvoodoo_path = j.get("dgvoodoo_path").as_string("");
     if (j.has("extra_exclusions") && j.get("extra_exclusions").is_array()) {
         for (const auto& item : j.get("extra_exclusions").as_array()) {
             if (item.is_string()) cfg.extra_exclusions.push_back(to_lower_a(item.as_string()));

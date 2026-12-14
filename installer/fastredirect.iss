@@ -2,7 +2,7 @@
 ; Installs x64 + x86 runtime/proxy/injector support on 64-bit Windows, or native x86 on 32-bit Windows.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "2.0.0"
 #endif
 
 [Setup]
@@ -47,7 +47,9 @@ Name: "samples"; Description: "Synthetic legacy test applications (GDI, Hardcode
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "addtopath"; Description: "Add FastRedirect CLI to user PATH"; GroupDescription: "System Integration:"
-Name: "explorerctx"; Description: "Add 'Launch with FastRedirect' to .exe right-click menu"; GroupDescription: "System Integration:"
+Name: "explorerctx"; Description: "Add cascading 'FastRedirect' submenu to .exe right-click menu"; GroupDescription: "System Integration:"
+Name: "uriprotocol"; Description: "Register fastredirect:// custom URI protocol handler"; GroupDescription: "System Integration:"
+Name: "autostarttray"; Description: "Start FastRedirect Studio minimized in System Tray at sign-in"; GroupDescription: "System Integration:"; Flags: unchecked
 
 [Files]
 ; === 64-bit Windows: install native x64 CLI/GUI + BOTH x64 & x86 runtimes/injectors/proxies ===
@@ -66,6 +68,11 @@ Source: "..\dist\fr_runtime32.dll"; DestDir: "{app}"; Components: core; Flags: i
 Source: "..\dist\fr_inject32.exe"; DestDir: "{app}"; Components: core; Flags: ignoreversion
 Source: "..\dist\proxy\x86\version.dll"; DestDir: "{app}\proxy\x86"; Components: core; Flags: ignoreversion
 
+; === Bundled lightweight companion bridges (VoidTools Everything SDK + UltraView2 loaders) ===
+Source: "..\dist\Everything64.dll"; DestDir: "{app}"; Components: core; Check: Is64BitInstallMode; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\dist\Everything32.dll"; DestDir: "{app}"; Components: core; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\dist\ultraview2\*"; DestDir: "{app}\ultraview2"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+
 ; === Default config (preserve user edits on upgrade) & docs ===
 Source: "..\dist\fastredirect.json"; DestDir: "{app}"; Components: core; Flags: onlyifdoesntexist
 Source: "..\README.md"; DestDir: "{app}"; Components: core; Flags: ignoreversion
@@ -82,10 +89,32 @@ Name: "{group}\{cm:UninstallProgram,FastRedirect}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\FastRedirect Studio"; Filename: "{app}\fastredirect_ui.exe"; IconFilename: "{app}\fastredirect.ico"; Tasks: desktopicon
 
 [Registry]
-; Optional Explorer right-click context menu for .exe files (HKCU so no admin required)
-Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirectLaunch"; ValueType: string; ValueName: ""; ValueData: "Launch with FastRedirect"; Tasks: explorerctx; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirectLaunch"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\fastredirect.ico"""; Tasks: explorerctx
-Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirectLaunch\command"; ValueType: string; ValueName: ""; ValueData: """{app}\fastredirect.exe"" launch ""%1"""; Tasks: explorerctx
+; Optional cascading Explorer right-click submenu for .exe files (HKCU so no admin required)
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect"; ValueType: string; ValueName: "MUIVerb"; ValueData: "FastRedirect"; Tasks: explorerctx; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\fastredirect.ico"; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect"; ValueType: string; ValueName: "SubCommands"; ValueData: ""; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\01_LaunchMica"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Launch Modernized (Mica + GPU)"; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\01_LaunchMica"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\fastredirect.ico"; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\01_LaunchMica\command"; ValueType: string; ValueName: ""; ValueData: """{app}\fastredirect.exe"" launch ""%1"""; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\02_LaunchHud"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Launch with GPU HUD & Live Tweaker"; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\02_LaunchHud\command"; ValueType: string; ValueName: ""; ValueData: """{app}\fastredirect.exe"" launch --hud ""%1"""; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\03_LaunchXpD3D9"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Launch in XP D3D9 Mode"; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\03_LaunchXpD3D9\command"; ValueType: string; ValueName: ""; ValueData: """{app}\fastredirect.exe"" launch --backend d3d9 --force-xp-chrome ""%1"""; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\04_DeployProxy"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Deploy version.dll Proxy (Non-Destructive)"; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\04_DeployProxy\command"; ValueType: string; ValueName: ""; ValueData: """{app}\fastredirect.exe"" wrap ""%1"""; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\05_StaticPatch"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Static PE Patch (.fredir)"; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\05_StaticPatch\command"; ValueType: string; ValueName: ""; ValueData: """{app}\fastredirect.exe"" patch ""%1"""; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\06_Shortcut"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Create Modernized Desktop Shortcut"; Tasks: explorerctx
+Root: HKCU; Subkey: "Software\Classes\exefile\shell\FastRedirect\shell\06_Shortcut\command"; ValueType: string; ValueName: ""; ValueData: """{app}\fastredirect.exe"" shortcut ""%1"""; Tasks: explorerctx
+
+; Optional fastredirect:// URI protocol handler (HKCU)
+Root: HKCU; Subkey: "Software\Classes\fastredirect"; ValueType: string; ValueName: ""; ValueData: "URL:FastRedirect Protocol"; Tasks: uriprotocol; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\fastredirect"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Tasks: uriprotocol
+Root: HKCU; Subkey: "Software\Classes\fastredirect\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\fastredirect.ico,0"; Tasks: uriprotocol
+Root: HKCU; Subkey: "Software\Classes\fastredirect\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\fastredirect.exe"" --uri ""%1"""; Tasks: uriprotocol
+
+; Optional System Tray autostart at sign-in
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "FastRedirectStudio"; ValueData: """{app}\fastredirect_ui.exe"" --tray"; Tasks: autostarttray; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\fastredirect_ui.exe"; Description: "{cm:LaunchProgram,FastRedirect Studio}"; Flags: nowait postinstall skipifsilent

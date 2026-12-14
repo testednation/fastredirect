@@ -46,6 +46,8 @@ using PfnExtTextOutW     = BOOL(WINAPI*)(HDC, int, int, UINT, const RECT*, LPCWS
 using PfnDrawTextW       = int(WINAPI*)(HDC, LPCWSTR, int, LPRECT, UINT);
 using PfnBitBlt          = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, DWORD);
 using PfnStretchBlt      = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, DWORD);
+using PfnCreateCompatibleDC = HDC(WINAPI*)(HDC);
+using PfnDeleteDC        = BOOL(WINAPI*)(HDC);
 
 PfnCreateWindowExW  orig_CreateWindowExW = nullptr;
 PfnCreateWindowExA  orig_CreateWindowExA = nullptr;
@@ -63,6 +65,8 @@ PfnExtTextOutW      orig_ExtTextOutW = nullptr;
 PfnDrawTextW        orig_DrawTextW = nullptr;
 PfnBitBlt           orig_BitBlt = nullptr;
 PfnStretchBlt       orig_StretchBlt = nullptr;
+PfnCreateCompatibleDC orig_CreateCompatibleDC = nullptr;
+PfnDeleteDC         orig_DeleteDC = nullptr;
 
 static constexpr UINT FR_WM_DPICHANGED = 0x02E0;
 
@@ -78,7 +82,21 @@ LRESULT CALLBACK fr_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         HookGuard guard;
         LRESULT out = 0;
 
-        // 1. Custom XP Non-Client Chrome (active on WinXP or --force-xp-chrome)
+        // 1. Live In-App Tweaker Hotkey (Ctrl+Shift+F12) & Tweaker navigation
+        if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+            if (wp == VK_F12 && (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000)) {
+                GdiTranslator::instance().toggle_tweaker();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (GdiTranslator::instance().is_tweaker_visible()) {
+                if (GdiTranslator::instance().handle_tweaker_key(wp, hwnd, g_profile)) {
+                    return 0;
+                }
+            }
+        }
+
+        // 2. Custom XP Non-Client Chrome (active on WinXP or --force-xp-chrome)
         if (ThemeEngine::instance().handle_xp_nc_message(hwnd, msg, wp, lp, g_profile, out)) {
             return out;
         }
@@ -299,6 +317,23 @@ BOOL WINAPI hook_StretchBlt(HDC dst, int dx, int dy, int dw, int dh,
     return orig_StretchBlt(dst, dx, dy, dw, dh, src, sx, sy, sw, sh, rop);
 }
 
+HDC WINAPI hook_CreateCompatibleDC(HDC hdc) {
+    HDC mem = orig_CreateCompatibleDC(hdc);
+    if (mem && t_hook_depth == 0) {
+        HookGuard guard;
+        GdiTranslator::instance().on_create_compatible_dc(mem);
+    }
+    return mem;
+}
+
+BOOL WINAPI hook_DeleteDC(HDC hdc) {
+    if (hdc && t_hook_depth == 0) {
+        HookGuard guard;
+        GdiTranslator::instance().on_delete_dc(hdc);
+    }
+    return orig_DeleteDC(hdc);
+}
+
 template <typename Fn>
 void create_api_hook(LPCWSTR mod_name, LPCSTR proc_name, Fn detour, Fn* orig) {
     MH_CreateHookApi(mod_name, proc_name, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(orig));
@@ -311,6 +346,7 @@ void runtime_install_hooks(const AppProfile& profile) {
     g_profile = profile;
 
     DpiMapper::instance().init_process(g_profile);
+    ThemeEngine::instance().set_theme_pack(g_profile.theme_pack);
     GdiTranslator::instance().configure(g_profile);
 
     if (MH_Initialize() != MH_OK) {
@@ -338,15 +374,20 @@ void runtime_install_hooks(const AppProfile& profile) {
         create_api_hook(L"gdi32.dll", "ExtTextOutW",&hook_ExtTextOutW,&orig_ExtTextOutW);
         create_api_hook(L"gdi32.dll", "BitBlt",     &hook_BitBlt,     &orig_BitBlt);
         create_api_hook(L"gdi32.dll", "StretchBlt", &hook_StretchBlt, &orig_StretchBlt);
+        if (g_profile.memdc_vector_replay) {
+            create_api_hook(L"gdi32.dll", "CreateCompatibleDC", &hook_CreateCompatibleDC, &orig_CreateCompatibleDC);
+            create_api_hook(L"gdi32.dll", "DeleteDC",           &hook_DeleteDC,           &orig_DeleteDC);
+        }
     }
 
     MH_EnableHook(MH_ALL_HOOKS);
     g_hooks_installed = true;
 
     log_msg(LogLevel::Info, "hooks",
-            "Installed Win32/GDI hooks (backend=%s, backdrop=%s, smart_dark=%s, dpi=%s, xp_chrome=%d)",
-            to_string(g_profile.backend), to_string(g_profile.backdrop),
+            "Installed Win32/GDI hooks (backend=%s, theme=%s, backdrop=%s, smart_dark=%s, dpi=%s, memdc=%d, fps=%d, xp_chrome=%d)",
+            to_string(g_profile.backend), to_string(g_profile.theme_pack), to_string(g_profile.backdrop),
             to_string(g_profile.smart_dark), to_string(g_profile.dpi_mode),
+            g_profile.memdc_vector_replay ? 1 : 0, g_profile.fps_limit,
             g_profile.force_xp_chrome ? 1 : 0);
 }
 

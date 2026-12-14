@@ -28,9 +28,20 @@ if ($Arch -eq "all" -or $Arch -eq "x86") {
     Build-One "x86" (Join-Path $root "cmake\toolchain-mingw32.cmake")
 }
 
-# Stage unified dist/ bundle containing both x64 and x86 runtimes, proxies, injectors, CLI, GUI & samples
+# Stage unified dist/ bundle containing both x64 and x86 runtimes, proxies, injectors, CLI, GUI, companions & samples
 $dist = Join-Path $root "dist"
-New-Item -ItemType Directory -Force -Path "$dist\proxy\x64","$dist\proxy\x86","$dist\samples" | Out-Null
+New-Item -ItemType Directory -Force -Path "$dist\proxy\x64","$dist\proxy\x86","$dist\samples","$dist\ultraview2\x64","$dist\ultraview2\x86" | Out-Null
+
+# Stage lightweight companion bridges (VoidTools Everything SDK + UltraView2 loaders)
+if (Test-Path "$root\third_party\everything\Everything64.dll") {
+    Copy-Item "$root\third_party\everything\Everything64.dll" "$dist\" -Force
+}
+if (Test-Path "$root\third_party\everything\Everything32.dll") {
+    Copy-Item "$root\third_party\everything\Everything32.dll" "$dist\" -Force
+}
+if (Test-Path "$root\third_party\ultraview2") {
+    Copy-Item "$root\third_party\ultraview2\*" "$dist\ultraview2\" -Recurse -Force
+}
 
 if (Test-Path "$root\build\x64\fastredirect.exe") {
     Copy-Item "$root\build\x64\fastredirect.exe" "$dist\" -Force

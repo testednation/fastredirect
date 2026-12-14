@@ -127,11 +127,12 @@ add_executable(legacy_console_app${FR_BITS} tests/samples/legacy_console_app.cpp
 fr_apply_xp_flags(legacy_console_app${FR_BITS} FALSE)
 target_link_libraries(legacy_console_app${FR_BITS} PRIVATE kernel32)
 
-# Tiered GPU Backends + Theme Engine + Virtual-DPI (shared by runtime DLL, console renderer, and GUI)
+# Tiered GPU Backends + Theme Engine + Virtual-DPI + Crash Watchdog (shared by runtime DLL, console renderer, and GUI)
 add_library(fr_engine STATIC
     src/runtime/theme_engine.cpp
     src/runtime/dpi_mapper.cpp
     src/runtime/gdi_translator.cpp
+    src/runtime/watchdog.cpp
     src/backends/backend_factory.cpp
     src/backends/backend_dcomp_d2d.cpp
     src/backends/backend_d2d_win7.cpp
@@ -156,10 +157,12 @@ if(MINGW)
 endif()
 target_link_libraries(fr_runtime${FR_BITS} PRIVATE fr_engine minhook)
 
-# Legacy Console GPU Renderer & DOS/Win16 Delegator
+# Legacy Console GPU Renderer, DOS/Win16 Delegator & Ecosystem/Shell Integrations
 add_library(fr_console STATIC
     src/console/console_renderer.cpp
     src/console/dos_delegator.cpp
+    src/integrations/integrations.cpp
+    src/integrations/shell_integration.cpp
 )
 fr_apply_xp_flags(fr_console FALSE)
 target_link_libraries(fr_console PUBLIC fr_engine fr_injector)
@@ -194,4 +197,4 @@ add_executable(fr_unit_tests
     tests/unit/test_core.cpp
 )
 fr_apply_xp_flags(fr_unit_tests FALSE)
-target_link_libraries(fr_unit_tests PRIVATE fr_injector minhook)
+target_link_libraries(fr_unit_tests PRIVATE fr_console minhook)

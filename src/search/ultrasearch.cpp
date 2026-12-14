@@ -353,6 +353,7 @@ const std::vector<UltraSearchPreset>& UltraSearchEngine::builtin_presets() {
         {"16-bit DOS & Win16",      "bits:16",                             "16-bit DOS (MZ) and Win16 (NE) executables"},
         {"Unsigned & Patchable",    "score>=40 -signed -patched",          "High-value legacy targets safe for static PE patching"},
         {"VB6 / MFC / DirectDraw",  "imports:msvbvm60|mfc42|ddraw|d3d8",   "Classic runtime & DirectDraw titles"},
+        {"MSHTML / WebView2",       "framework:mshtml|webview2",           "Apps eligible for UltraView2 Chromium engine swap"},
         {"Legacy Console Apps",     "kind:console",                        "Win32 Console (CUI) binaries for GPU Console Renderer"},
         {"Patched or Wrapped",      "status:patched|wrapped",              "Apps already modernized by FastRedirect"}
     };

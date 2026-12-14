@@ -24,7 +24,9 @@ enum class LegacyFramework {
     DelphiVcl,     // borlndmm.dll / vcl*.bpl / rtl*.bpl
     LegacyQt,      // qtcore4.dll / qtgui4.dll / qt5widgets.dll
     TclTk,         // tcl8*.dll / tk8*.dll
-    DotNetWinForms // mscoree.dll
+    DotNetWinForms,// mscoree.dll
+    MshtmlIe,      // mshtml.dll / shdocvw.dll / ieframe.dll / urlmon.dll
+    WebView2       // webview2loader.dll
 };
 
 struct PeInspectionResult {

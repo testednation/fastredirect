@@ -16,6 +16,8 @@ struct LaunchOptions {
     std::string env_backend;      // Optional FR_BACKEND override
     std::string env_backdrop;     // Optional FR_BACKDROP override
     std::string env_smart_dark;   // Optional FR_SMART_DARK override
+    std::string env_theme;        // Optional FR_THEME override
+    int env_fps_limit = 0;        // Optional FR_FPS_LIMIT override
     bool env_force_xp_chrome = false;
     bool env_show_hud = false;
 };

@@ -11,6 +11,7 @@ public:
 
     // Initialize process-wide dark mode (uxtheme ordinals) and cached dark brushes
     void init_process(const AppProfile& profile);
+    void set_theme_pack(ThemePack pack);
     void shutdown();
 
     // Apply modern window styling to a top-level or child HWND (tier-appropriate: Win11 -> WinXP)

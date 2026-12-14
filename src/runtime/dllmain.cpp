@@ -1,6 +1,7 @@
 #include "fastredirect/common.h"
 #include "fastredirect/config.h"
 #include "fastredirect/os_loader.h"
+#include "fastredirect/watchdog.h"
 
 namespace fr {
 void runtime_install_hooks(const AppProfile& profile);
@@ -76,6 +77,16 @@ void init_runtime(HMODULE self_mod) {
     // Only auto-apply curated framework presets when user has not explicitly customized this exe
     if (cfg.apps.find(fname) == cfg.apps.end()) {
         apply_curated_framework_preset(prof);
+    }
+
+    // Automatic Crash-Watchdog ("Safe Mode"): fall back to Chrome-only if prior launches crashed quickly
+    if (fr::CrashWatchdog::on_startup(exe_path, prof.safe_mode_watchdog)) {
+        prof.gdi_translation = false;
+        prof.backend = fr::BackendPreference::GdiOnly;
+        prof.smart_dark = fr::SmartDarkMode::ChromeOnly;
+        fr::log_msg(fr::LogLevel::Warn, "watchdog",
+                    "Safe Mode engaged for %s after repeated startup crashes (GDI translation disabled)",
+                    fname.c_str());
     }
 
     auto& os = fr::OsLoader::instance();

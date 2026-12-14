@@ -2,12 +2,15 @@
 #include "fastredirect/config.h"
 #include "fastredirect/console_renderer.h"
 #include "fastredirect/injector.h"
+#include "fastredirect/integrations.h"
 #include "fastredirect/json.h"
 #include "fastredirect/os_loader.h"
 #include "fastredirect/pe_inspector.h"
 #include "fastredirect/pe_patcher.h"
+#include "fastredirect/shell_integration.h"
 #include "fastredirect/ultrafind.h"
 #include "fastredirect/ultrasearch.h"
+#include "fastredirect/watchdog.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -18,23 +21,30 @@ namespace {
 
 void print_usage() {
     std::printf(
-        "FastRedirect — Legacy Win32/DOS/Console GPU & Modern Styling Patcher/Wrapper\n"
+        "FastRedirect v2.0.0 — Legacy Win32/DOS/Console GPU & Modern Styling Patcher/Wrapper\n"
         "Usage:\n"
         "  fastredirect info\n"
         "  fastredirect inspect <exe> [--json]\n"
         "  fastredirect scan <dir | --installed> [--min-score N] [--max-depth N] [--json]\n"
-        "  fastredirect ultrafind [C:\\ | --all-drives | --running | <dir>] [--min-score N] [--index FILE] [--no-save] [--json]\n"
-        "  fastredirect ultrasearch \"<query>\" [--index FILE] [--limit N] [--json]\n"
+        "  fastredirect ultrafind [C:\\ | --all-drives | --everything | --best | --running | --shortcuts | --sync | --duplicates | <dir>]\n"
+        "               [--min-score N] [--index FILE] [--no-save] [--json]\n"
+        "  fastredirect ultrasearch \"<query>\" [--index FILE] [--limit N] [--stdout | --json]\n"
         "  fastredirect launch <exe> [args...] [--backend auto|dcomp|d2d7|d3d9|gdi_only]\n"
+        "               [--theme win11_dark|mica_light|midnight_oled|solarized_dark|retro_aero|xp_luna_dark]\n"
         "               [--backdrop mica|mica_alt|acrylic|dark_solid|none]\n"
         "               [--smart-dark off|chrome_only|syscolor_only|syscolor_and_shader]\n"
-        "               [--force-xp-chrome] [--hud] [--wait]\n"
+        "               [--fps N] [--force-xp-chrome] [--hud] [--wait]\n"
         "  fastredirect attach <pid | app.exe>  (hot-attach to already-running legacy app)\n"
-        "  fastredirect console <exe> [args...] [--backend ...] [--auto-exit-ms N]\n"
-        "  fastredirect wrap <exe>       (deploy drop-in version.dll proxy + runtime DLL)\n"
-        "  fastredirect unwrap <exe>     (remove drop-in proxy files)\n"
-        "  fastredirect patch <exe> [--no-manifest] [--force-signed]\n"
-        "  fastredirect unpatch <exe>    (restore .exe.bak)\n"
+        "  fastredirect console <exe> [args...] [--backend ...] [--myterms] [--auto-exit-ms N]\n"
+        "  fastredirect wrap <exe> | unwrap <exe>\n"
+        "  fastredirect patch <exe> [--no-manifest] [--force-signed] | unpatch <exe>\n"
+        "  fastredirect ultraview <exe>         (deploy bitness-matched UltraView2 bridge DLLs)\n"
+        "  fastredirect shortcut <exe> [out.lnk] (create modernized Desktop shortcut)\n"
+        "  fastredirect export-catalog <out.json> [--index FILE]\n"
+        "  fastredirect profile export <app.exe> <out.frprofile.json> | import <in.frprofile.json> | presets\n"
+        "  fastredirect shell register-menu | unregister-menu | register-uri | unregister-uri | status\n"
+        "  fastredirect --uri \"fastredirect://launch?path=...\"\n"
+        "  fastredirect watchdog reset [app.exe]\n"
         "  fastredirect ifeo add <app.exe> | remove <app.exe> | list\n"
         "  fastredirect init-config [path]\n"
     );
@@ -45,7 +55,7 @@ int cmd_info() {
     os.ensure_shell_loaded();
     os.ensure_graphics_loaded();
 
-    std::printf("FastRedirect CLI (%d-bit)\n", static_cast<int>(sizeof(void*) * 8));
+    std::printf("FastRedirect CLI v2.0.0 (%d-bit)\n", static_cast<int>(sizeof(void*) * 8));
     std::printf("  Host OS          : %s (%lu.%lu build %lu, %s)\n",
                 os.tier_name(),
                 static_cast<unsigned long>(os.version.major),
@@ -58,6 +68,17 @@ int cmd_info() {
     std::printf("  DWM Mica (Win11) : %s\n", os.has_dwm_mica() ? "Available" : "Unavailable");
     std::printf("  HLSL Compiler    : %s\n", os.pD3DCompile ? "Available" : "CPU Fallback");
     std::printf("  ConPTY           : %s\n", os.has_conpty() ? "Available" : "Pipe Fallback");
+    std::printf("  Explorer Submenu : %s\n", fr::ShellIntegration::is_explorer_context_menu_registered() ? "Registered" : "Not Registered");
+    std::printf("  URI Protocol     : %s\n", fr::ShellIntegration::is_uri_protocol_registered() ? "Registered (fastredirect://)" : "Not Registered");
+
+    auto cfg = fr::GlobalConfig::load_for_current_process(fr::get_module_dir_w());
+    auto comps = fr::Integrations::detect_companions(cfg, fr::get_module_dir_w());
+    std::printf("\nCompanion Integrations:\n");
+    for (const auto& c : comps) {
+        std::printf("  %-15s : [%s] %s\n", c.name.c_str(),
+                    c.live_running ? "LIVE" : (c.available ? "READY" : "NONE"),
+                    c.detail.c_str());
+    }
     return 0;
 }
 
@@ -168,6 +189,10 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
             opts.env_backdrop = fr::wide_to_utf8(argv[++i]);
         } else if (a == L"--smart-dark" && i + 1 < argc) {
             opts.env_smart_dark = fr::wide_to_utf8(argv[++i]);
+        } else if (a == L"--theme" && i + 1 < argc) {
+            opts.env_theme = fr::wide_to_utf8(argv[++i]);
+        } else if (a == L"--fps" && i + 1 < argc) {
+            opts.env_fps_limit = _wtoi(argv[++i]);
         } else if (a == L"--force-xp-chrome") {
             opts.env_force_xp_chrome = true;
         } else if (a == L"--hud") {
@@ -213,6 +238,11 @@ int cmd_ultrafind(int argc, wchar_t** argv) {
     bool target_set = false;
     bool all_drives = false;
     bool running = false;
+    bool use_everything = false;
+    bool use_best = false;
+    bool do_shortcuts = false;
+    bool do_sync = false;
+    bool do_dups = false;
     bool save_idx = true;
     bool as_json = false;
     std::wstring idx_path = fr::UltraFindEngine::default_index_path();
@@ -222,6 +252,11 @@ int cmd_ultrafind(int argc, wchar_t** argv) {
         std::wstring a = argv[i];
         if (a == L"--all-drives") all_drives = true;
         else if (a == L"--running") running = true;
+        else if (a == L"--everything") use_everything = true;
+        else if (a == L"--best") use_best = true;
+        else if (a == L"--shortcuts") do_shortcuts = true;
+        else if (a == L"--sync") do_sync = true;
+        else if (a == L"--duplicates") do_dups = true;
         else if (a == L"--no-save") save_idx = false;
         else if (a == L"--json") as_json = true;
         else if (a == L"--min-score" && i + 1 < argc) opts.min_score = _wtoi(argv[++i]);
@@ -230,10 +265,47 @@ int cmd_ultrafind(int argc, wchar_t** argv) {
         else if (!target_set && a.rfind(L"--", 0) != 0) { target = a; target_set = true; }
     }
 
+    if (do_dups) {
+        std::vector<fr::UltraFindEntry> entries;
+        if (!fr::UltraFindEngine::load_index(idx_path, entries)) {
+            std::fprintf(stderr, "Index not found at %s.\n", fr::wide_to_utf8(idx_path).c_str());
+            return 1;
+        }
+        auto groups = fr::UltraFindEngine::find_duplicates(entries);
+        std::printf("Found %zu duplicate executable group(s) across %zu indexed apps:\n",
+                    groups.size(), entries.size());
+        size_t shown = groups.size() > 30 ? 30 : groups.size();
+        for (size_t i = 0; i < shown; ++i) {
+            const auto& g = groups[i];
+            std::printf("  [%zu copies, %llu KB each] %s\n",
+                        g.entry_indices.size(),
+                        static_cast<unsigned long long>(g.file_size / 1024),
+                        g.filename.c_str());
+            for (size_t idx : g.entry_indices) {
+                std::printf("      - %s\n", fr::wide_to_utf8(entries[idx].info.path).c_str());
+            }
+        }
+        return 0;
+    }
+
     fr::UltraFindStats st;
     std::vector<fr::UltraFindEntry> entries;
-    if (running) {
+    if (do_sync) {
+        fr::UltraFindEngine::load_index(idx_path, entries);
+        fr::UltraFindEngine::sync_usn_deltas(entries, idx_path, opts, &st);
+        std::printf("USN Delta Sync [%s]: +%llu added, -%llu removed, %zu total in %.1f ms\n",
+                    st.method.c_str(), static_cast<unsigned long long>(st.deltas_added),
+                    static_cast<unsigned long long>(st.deltas_removed),
+                    entries.size(), st.elapsed_ms);
+        return 0;
+    } else if (running) {
         entries = fr::UltraFindEngine::scan_running_processes(&st);
+    } else if (do_shortcuts) {
+        entries = fr::UltraFindEngine::scan_shortcuts(opts, &st);
+    } else if (use_everything) {
+        entries = fr::UltraFindEngine::scan_via_everything(opts, &st);
+    } else if (use_best) {
+        entries = fr::UltraFindEngine::scan_best_available(opts, &st);
     } else if (all_drives) {
         entries = fr::UltraFindEngine::scan_all_fixed_drives(opts, &st);
     } else {
@@ -290,12 +362,14 @@ int cmd_ultrasearch(int argc, wchar_t** argv) {
     std::wstring idx_path = fr::UltraFindEngine::default_index_path();
     size_t limit = 100;
     bool as_json = false;
+    bool as_stdout = false;
 
     for (int i = 2; i < argc; ++i) {
         std::wstring a = argv[i];
         if (a == L"--index" && i + 1 < argc) idx_path = argv[++i];
         else if (a == L"--limit" && i + 1 < argc) limit = static_cast<size_t>(_wtoi(argv[++i]));
         else if (a == L"--json") as_json = true;
+        else if (a == L"--stdout") as_stdout = true;
         else {
             if (!query_w.empty()) query_w += L" ";
             query_w += a;
@@ -311,6 +385,12 @@ int cmd_ultrasearch(int argc, wchar_t** argv) {
     }
 
     auto res = fr::UltraSearchEngine::query(entries, fr::wide_to_utf8(query_w), limit);
+    if (as_stdout) {
+        for (size_t idx : res.matched_indices) {
+            std::printf("%s\n", fr::wide_to_utf8(entries[idx].info.path).c_str());
+        }
+        return 0;
+    }
     if (as_json) {
         fr::Json root = fr::Json::object();
         root["query"] = fr::wide_to_utf8(query_w);
@@ -341,13 +421,15 @@ int cmd_ultrasearch(int argc, wchar_t** argv) {
 
 int cmd_console(int argc, wchar_t** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "Usage: fastredirect console <exe> [args...] [--backend ...] [--auto-exit-ms N]\n");
+        std::fprintf(stderr, "Usage: fastredirect console <exe> [args...] [--backend ...] [--myterms] [--auto-exit-ms N]\n");
         return 2;
     }
-    auto cfg = fr::GlobalConfig::load_for_current_process(fr::get_module_dir_w());
+    std::wstring rt_dir = fr::get_module_dir_w();
+    auto cfg = fr::GlobalConfig::load_for_current_process(rt_dir);
     fr::ConsoleRunOptions copts;
     copts.exe_path = argv[2];
     copts.profile = cfg.resolve_for_exe(copts.exe_path);
+    bool force_myterms = copts.profile.use_myterms_console;
 
     for (int i = 3; i < argc; ++i) {
         std::wstring a = argv[i];
@@ -359,6 +441,8 @@ int cmd_console(int argc, wchar_t** argv) {
             copts.profile.force_xp_chrome = true;
         } else if (a == L"--crt") {
             copts.profile.console_crt_shader = true;
+        } else if (a == L"--myterms") {
+            force_myterms = true;
         } else if (a == L"--auto-exit-ms" && i + 1 < argc) {
             copts.auto_exit_ms = _wtoi(argv[++i]);
         } else if (a.rfind(L"--auto-exit-ms=", 0) == 0) {
@@ -368,7 +452,60 @@ int cmd_console(int argc, wchar_t** argv) {
             copts.arguments += a;
         }
     }
+    if (force_myterms && copts.auto_exit_ms == 0) {
+        std::string msg;
+        if (fr::Integrations::launch_in_myterms(copts.exe_path, copts.arguments, cfg, rt_dir, msg)) {
+            std::printf("%s\n", msg.c_str());
+            return 0;
+        }
+    }
     return fr::run_gpu_console(copts);
+}
+
+int cmd_uri(const std::wstring& uri_w) {
+    auto parsed = fr::ShellIntegration::parse_uri(fr::wide_to_utf8(uri_w));
+    if (!parsed.valid) {
+        std::fprintf(stderr, "Invalid fastredirect:// URI: %s\n", fr::wide_to_utf8(uri_w).c_str());
+        return 2;
+    }
+    if (parsed.action == "launch") {
+        auto it = parsed.params.find("path");
+        if (it == parsed.params.end() || it->second.empty()) {
+            std::fprintf(stderr, "URI missing 'path' parameter.\n");
+            return 2;
+        }
+        fr::LaunchOptions opts;
+        opts.exe_path = fr::utf8_to_wide(it->second);
+        opts.runtime_dir = fr::get_module_dir_w();
+        if (parsed.params.count("backend")) opts.env_backend = parsed.params["backend"];
+        if (parsed.params.count("backdrop")) opts.env_backdrop = parsed.params["backdrop"];
+        if (parsed.params.count("theme")) opts.env_theme = parsed.params["theme"];
+        if (parsed.params.count("smart_dark")) opts.env_smart_dark = parsed.params["smart_dark"];
+        if (parsed.params.count("hud") && parsed.params["hud"] == "1") opts.env_show_hud = true;
+        if (parsed.params.count("fps")) opts.env_fps_limit = std::atoi(parsed.params["fps"].c_str());
+        auto lr = fr::launch_and_inject(opts);
+        std::printf("%s\n", lr.message.c_str());
+        return lr.ok ? 0 : 1;
+    }
+    if (parsed.action == "inspect") {
+        auto it = parsed.params.find("path");
+        if (it == parsed.params.end()) return 2;
+        auto r = fr::inspect_binary(fr::utf8_to_wide(it->second));
+        std::printf("%s\n", r.to_json().dump(2).c_str());
+        return r.valid ? 0 : 1;
+    }
+    if (parsed.action == "search") {
+        std::string q = parsed.params.count("q") ? parsed.params["q"] : "";
+        std::vector<fr::UltraFindEntry> entries;
+        if (!fr::UltraFindEngine::load_index(fr::UltraFindEngine::default_index_path(), entries)) return 1;
+        auto res = fr::UltraSearchEngine::query(entries, q, 100);
+        for (size_t idx : res.matched_indices) {
+            std::printf("%s\n", fr::wide_to_utf8(entries[idx].info.path).c_str());
+        }
+        return 0;
+    }
+    std::fprintf(stderr, "Unsupported URI action: %s\n", parsed.action.c_str());
+    return 2;
 }
 
 } // namespace
@@ -460,6 +597,124 @@ int wmain(int argc, wchar_t** argv) {
         }
         std::fprintf(stderr, "Failed to write configuration file.\n");
         return 1;
+    }
+    if (cmd == L"ultraview" && argc >= 3) {
+        std::wstring rt_dir = fr::get_module_dir_w();
+        auto cfg = fr::GlobalConfig::load_for_current_process(rt_dir);
+        std::string msg;
+        bool ok = fr::Integrations::deploy_ultraview2_bridge(argv[2], rt_dir, cfg, msg);
+        std::printf("%s\n", msg.c_str());
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"shortcut" && argc >= 3) {
+        std::wstring out_lnk = (argc >= 4 && std::wstring(argv[3]).rfind(L"--", 0) != 0) ? argv[3] : L"";
+        std::wstring extra;
+        for (int i = (out_lnk.empty() ? 3 : 4); i < argc; ++i) {
+            if (!extra.empty()) extra += L" ";
+            extra += argv[i];
+        }
+        std::wstring created;
+        std::string msg;
+        bool ok = fr::ShellIntegration::create_modernized_shortcut(
+            argv[2], fr::get_exe_path_w(), out_lnk, extra, created, msg);
+        std::printf("%s\n", msg.c_str());
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"export-catalog" && argc >= 3) {
+        std::wstring out_json = argv[2];
+        std::wstring idx_path = fr::UltraFindEngine::default_index_path();
+        for (int i = 3; i < argc; ++i) {
+            if (std::wstring(argv[i]) == L"--index" && i + 1 < argc) idx_path = argv[++i];
+        }
+        std::vector<fr::UltraFindEntry> entries;
+        if (!fr::UltraFindEngine::load_index(idx_path, entries)) {
+            std::fprintf(stderr, "Index not found at %s.\n", fr::wide_to_utf8(idx_path).c_str());
+            return 1;
+        }
+        std::string msg;
+        bool ok = fr::Integrations::export_launcher_catalog(entries, fr::get_exe_path_w(), out_json, msg);
+        std::printf("%s\n", msg.c_str());
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"profile" && argc >= 3) {
+        std::wstring sub = fr::to_lower_w(argv[2]);
+        std::wstring rt_dir = fr::get_module_dir_w();
+        auto cfg = fr::GlobalConfig::load_for_current_process(rt_dir);
+        if (sub == L"export" && argc >= 5) {
+            std::string app = fr::to_lower_a(fr::wide_to_utf8(argv[3]));
+            auto prof = cfg.resolve_for_exe(argv[3]);
+            std::string msg;
+            bool ok = fr::Integrations::export_app_profile(app, prof, argv[4], msg);
+            std::printf("%s\n", msg.c_str());
+            return ok ? 0 : 1;
+        }
+        if (sub == L"import" && argc >= 4) {
+            std::string app;
+            fr::AppProfile prof;
+            std::string msg;
+            if (!fr::Integrations::import_app_profile(argv[3], app, prof, msg)) {
+                std::fprintf(stderr, "%s\n", msg.c_str());
+                return 1;
+            }
+            cfg.apps[app] = prof;
+            cfg.save_to_file(fr::GlobalConfig::default_user_config_path());
+            std::printf("%s (saved to %s)\n", msg.c_str(),
+                        fr::wide_to_utf8(fr::GlobalConfig::default_user_config_path()).c_str());
+            return 0;
+        }
+        if (sub == L"presets") {
+            const auto& ps = fr::Integrations::community_presets();
+            std::printf("Community Classic App Presets (%zu):\n", ps.size());
+            for (const auto& p : ps) {
+                std::printf("  %-12s | %-44s | %s\n", p.id.c_str(), p.name.c_str(), p.description.c_str());
+            }
+            return 0;
+        }
+    }
+    if (cmd == L"shell" && argc >= 3) {
+        std::wstring sub = fr::to_lower_w(argv[2]);
+        std::wstring rt_dir = fr::get_module_dir_w();
+        std::wstring cli = fr::get_exe_path_w();
+        std::wstring gui = rt_dir + (sizeof(void*) == 8 ? L"\\fastredirect_ui.exe" : L"\\fastredirect_ui32.exe");
+        std::wstring ico = fr::file_exists_w(rt_dir + L"\\fastredirect.ico") ? (rt_dir + L"\\fastredirect.ico") : cli;
+        std::string msg;
+        if (sub == L"register-menu") {
+            bool ok = fr::ShellIntegration::register_explorer_context_menu(cli, gui, ico, msg);
+            std::printf("%s\n", msg.c_str());
+            return ok ? 0 : 1;
+        }
+        if (sub == L"unregister-menu") {
+            bool ok = fr::ShellIntegration::unregister_explorer_context_menu(msg);
+            std::printf("%s\n", msg.c_str());
+            return ok ? 0 : 1;
+        }
+        if (sub == L"register-uri") {
+            bool ok = fr::ShellIntegration::register_uri_protocol(cli, ico, msg);
+            std::printf("%s\n", msg.c_str());
+            return ok ? 0 : 1;
+        }
+        if (sub == L"unregister-uri") {
+            bool ok = fr::ShellIntegration::unregister_uri_protocol(msg);
+            std::printf("%s\n", msg.c_str());
+            return ok ? 0 : 1;
+        }
+        if (sub == L"status") {
+            std::printf("Explorer Context Submenu : %s\n",
+                        fr::ShellIntegration::is_explorer_context_menu_registered() ? "Registered" : "Not Registered");
+            std::printf("fastredirect:// Protocol : %s\n",
+                        fr::ShellIntegration::is_uri_protocol_registered() ? "Registered" : "Not Registered");
+            return 0;
+        }
+    }
+    if (cmd == L"--uri" && argc >= 3) {
+        return cmd_uri(argv[2]);
+    }
+    if (cmd == L"watchdog" && argc >= 3 && fr::to_lower_w(argv[2]) == L"reset") {
+        std::wstring target = (argc >= 4) ? argv[3] : L"";
+        fr::CrashWatchdog::reset(target);
+        std::printf("Crash-Watchdog state cleared%s.\n",
+                    target.empty() ? " for all apps" : (" for " + fr::wide_to_utf8(target)).c_str());
+        return 0;
     }
 
     print_usage();

@@ -6,16 +6,51 @@ namespace fr {
 
 namespace {
 
-constexpr COLORREF kDarkBg       = RGB(0x1E, 0x1E, 0x1E);
-constexpr COLORREF kDarkSurface  = RGB(0x2B, 0x2B, 0x2B);
-constexpr COLORREF kDarkMenu     = RGB(0x25, 0x25, 0x26);
-constexpr COLORREF kDarkText     = RGB(0xF0, 0xF0, 0xF0);
-constexpr COLORREF kDarkSubText  = RGB(0x9E, 0x9E, 0x9E);
-constexpr COLORREF kDarkBorder   = RGB(0x3E, 0x3E, 0x42);
-constexpr COLORREF kDarkHilight  = RGB(0x4E, 0x4E, 0x54);
-constexpr COLORREF kDarkAccent   = RGB(0x00, 0x78, 0xD4);
-constexpr COLORREF kDarkTitleAct = RGB(0x20, 0x20, 0x20);
-constexpr COLORREF kDarkTitleIn  = RGB(0x2B, 0x2B, 0x2B);
+struct ThemePaletteColors {
+    COLORREF bg;
+    COLORREF surface;
+    COLORREF menu;
+    COLORREF text;
+    COLORREF subtext;
+    COLORREF border;
+    COLORREF hilight;
+    COLORREF accent;
+    COLORREF title_act;
+    COLORREF title_in;
+    bool is_light;
+};
+
+ThemePaletteColors get_palette(ThemePack pack) {
+    switch (pack) {
+        case ThemePack::MicaLight:
+            return {RGB(0xF6,0xF6,0xF8), RGB(0xEA,0xEC,0xF0), RGB(0xF2,0xF4,0xF7),
+                    RGB(0x1A,0x1C,0x20), RGB(0x60,0x64,0x6C), RGB(0xCF,0xD4,0xDC),
+                    RGB(0xDF,0xE3,0xEA), RGB(0x00,0x67,0xC0), RGB(0xF0,0xF2,0xF5), RGB(0xE4,0xE7,0xEC), true};
+        case ThemePack::MidnightOled:
+            return {RGB(0x09,0x0A,0x0D), RGB(0x13,0x15,0x1B), RGB(0x10,0x12,0x17),
+                    RGB(0xF4,0xF7,0xFB), RGB(0x88,0x94,0xA8), RGB(0x26,0x2B,0x36),
+                    RGB(0x36,0x3E,0x4E), RGB(0x38,0xBD,0xF8), RGB(0x0B,0x0D,0x12), RGB(0x14,0x17,0x1F), false};
+        case ThemePack::SolarizedDark:
+            return {RGB(0x00,0x2B,0x36), RGB(0x07,0x36,0x42), RGB(0x05,0x30,0x3B),
+                    RGB(0xEE,0xE8,0xD5), RGB(0x83,0x94,0x96), RGB(0x1F,0x4E,0x5A),
+                    RGB(0x2E,0x62,0x70), RGB(0x26,0x8B,0xD2), RGB(0x00,0x24,0x2E), RGB(0x07,0x36,0x42), false};
+        case ThemePack::RetroAero:
+            return {RGB(0x1A,0x24,0x32), RGB(0x24,0x33,0x46), RGB(0x1F,0x2C,0x3D),
+                    RGB(0xF0,0xF6,0xFF), RGB(0x98,0xB2,0xCE), RGB(0x3E,0x58,0x78),
+                    RGB(0x52,0x72,0x98), RGB(0x33,0x99,0xFF), RGB(0x16,0x29,0x42), RGB(0x24,0x36,0x4D), false};
+        case ThemePack::XpLunaDark:
+            return {RGB(0x19,0x20,0x30), RGB(0x23,0x2E,0x45), RGB(0x1E,0x27,0x3B),
+                    RGB(0xF2,0xF5,0xFA), RGB(0x96,0xA8,0xC8), RGB(0x3A,0x4E,0x75),
+                    RGB(0x4F,0x68,0x99), RGB(0x2A,0x6C,0xF5), RGB(0x12,0x35,0x7A), RGB(0x28,0x39,0x5A), false};
+        case ThemePack::Win11Dark:
+        default:
+            return {RGB(0x1E,0x1E,0x1E), RGB(0x2B,0x2B,0x2B), RGB(0x25,0x25,0x26),
+                    RGB(0xF0,0xF0,0xF0), RGB(0x9E,0x9E,0x9E), RGB(0x3E,0x3E,0x42),
+                    RGB(0x4E,0x4E,0x54), RGB(0x00,0x78,0xD4), RGB(0x20,0x20,0x20), RGB(0x2B,0x2B,0x2B), false};
+    }
+}
+
+ThemePack g_active_pack = ThemePack::Win11Dark;
 constexpr COLORREF kCloseHover   = RGB(0xC4, 0x2B, 0x1C);
 constexpr COLORREF kBtnHover     = RGB(0x3D, 0x3D, 0x3D);
 
@@ -42,14 +77,28 @@ ThemeEngine::~ThemeEngine() {
     shutdown();
 }
 
+void ThemeEngine::set_theme_pack(ThemePack pack) {
+    LockGuard lock(mutex_);
+    if (g_active_pack == pack) return;
+    g_active_pack = pack;
+    for (int i = 0; i < 32; ++i) {
+        if (dark_brushes_[i]) {
+            DeleteObject(dark_brushes_[i]);
+            dark_brushes_[i] = nullptr;
+        }
+    }
+}
+
 void ThemeEngine::init_process(const AppProfile& profile) {
     LockGuard lock(mutex_);
+    g_active_pack = profile.theme_pack;
     if (initialized_) return;
     initialized_ = true;
 
     auto& os = OsLoader::instance();
     os.ensure_shell_loaded();
-    bool want_dark = profile.dark_titlebar || profile.smart_dark != SmartDarkMode::Off;
+    auto pal = get_palette(profile.theme_pack);
+    bool want_dark = !pal.is_light && (profile.dark_titlebar || profile.smart_dark != SmartDarkMode::Off);
 
     if (want_dark) {
         if (os.pSetPreferredAppMode) {
@@ -87,43 +136,44 @@ bool ThemeEngine::should_remap_syscolors(const AppProfile& profile) const {
 }
 
 COLORREF ThemeEngine::remap_sys_color(int nIndex, COLORREF orig) const {
+    auto p = get_palette(g_active_pack);
     switch (nIndex) {
         case COLOR_WINDOW:
         case COLOR_APPWORKSPACE:
-            return kDarkBg;
+            return p.bg;
         case COLOR_BTNFACE:
         case COLOR_SCROLLBAR:
         case COLOR_INACTIVECAPTION:
         case COLOR_GRADIENTINACTIVECAPTION:
-            return kDarkSurface;
+            return p.surface;
         case COLOR_MENU:
         case COLOR_MENUBAR:
         case COLOR_INFOBK:
-            return kDarkMenu;
+            return p.menu;
         case COLOR_WINDOWTEXT:
         case COLOR_BTNTEXT:
         case COLOR_MENUTEXT:
         case COLOR_CAPTIONTEXT:
         case COLOR_INFOTEXT:
-            return kDarkText;
+            return p.text;
         case COLOR_GRAYTEXT:
         case COLOR_INACTIVECAPTIONTEXT:
-            return kDarkSubText;
+            return p.subtext;
         case COLOR_3DSHADOW:
         case COLOR_3DDKSHADOW:
         case COLOR_WINDOWFRAME:
         case COLOR_ACTIVEBORDER:
         case COLOR_INACTIVEBORDER:
-            return kDarkBorder;
+            return p.border;
         case COLOR_3DHILIGHT:
         case COLOR_3DLIGHT:
-            return kDarkHilight;
+            return p.hilight;
         case COLOR_HIGHLIGHT:
         case COLOR_MENUHILIGHT:
         case COLOR_HOTLIGHT:
         case COLOR_ACTIVECAPTION:
         case COLOR_GRADIENTACTIVECAPTION:
-            return kDarkAccent;
+            return p.accent;
         case COLOR_HIGHLIGHTTEXT:
             return RGB(255, 255, 255);
         default:
@@ -135,7 +185,7 @@ HBRUSH ThemeEngine::get_dark_sys_brush(int nIndex) {
     if (nIndex < 0 || nIndex >= 32) return nullptr;
     LockGuard lock(mutex_);
     if (!dark_brushes_[nIndex]) {
-        COLORREF c = remap_sys_color(nIndex, kDarkBg);
+        COLORREF c = remap_sys_color(nIndex, get_palette(g_active_pack).bg);
         dark_brushes_[nIndex] = CreateSolidBrush(c);
     }
     return dark_brushes_[nIndex];
@@ -210,8 +260,9 @@ void ThemeEngine::apply_to_window(HWND hwnd, const AppProfile& profile) {
             os.pDwmSetWindowAttribute(hwnd, FR_DWMWA_SYSTEMBACKDROP_TYPE, &sbt, sizeof(sbt));
 
             if (profile.backdrop == BackdropStyle::DarkSolid) {
-                COLORREF cap = kDarkTitleAct;
-                COLORREF border = kDarkBorder;
+                auto pal = get_palette(profile.theme_pack);
+                COLORREF cap = pal.title_act;
+                COLORREF border = pal.border;
                 os.pDwmSetWindowAttribute(hwnd, FR_DWMWA_CAPTION_COLOR, &cap, sizeof(cap));
                 os.pDwmSetWindowAttribute(hwnd, FR_DWMWA_BORDER_COLOR, &border, sizeof(border));
             } else if (profile.mica_client_bleed && os.pDwmExtendFrameIntoClientArea) {
@@ -265,11 +316,12 @@ void ThemeEngine::apply_to_child_control(HWND hwnd, const AppProfile& profile) {
 
 bool ThemeEngine::handle_ctlcolor(UINT msg, HDC hdc, HWND, const AppProfile& profile, LRESULT& out) {
     if (!should_remap_syscolors(profile) || !hdc) return false;
+    auto pal = get_palette(profile.theme_pack);
     switch (msg) {
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
-            SetTextColor(hdc, kDarkText);
-            SetBkColor(hdc, kDarkBg);
+            SetTextColor(hdc, pal.text);
+            SetBkColor(hdc, pal.bg);
             SetBkMode(hdc, OPAQUE);
             out = reinterpret_cast<LRESULT>(get_dark_sys_brush(COLOR_WINDOW));
             return true;
@@ -277,8 +329,8 @@ bool ThemeEngine::handle_ctlcolor(UINT msg, HDC hdc, HWND, const AppProfile& pro
         case WM_CTLCOLORBTN:
         case WM_CTLCOLORDLG:
         case WM_CTLCOLORSCROLLBAR:
-            SetTextColor(hdc, kDarkText);
-            SetBkColor(hdc, kDarkSurface);
+            SetTextColor(hdc, pal.text);
+            SetBkColor(hdc, pal.surface);
             SetBkMode(hdc, TRANSPARENT);
             out = reinterpret_cast<LRESULT>(get_dark_sys_brush(COLOR_BTNFACE));
             return true;
@@ -320,14 +372,16 @@ void ThemeEngine::paint_xp_nc_frame(HWND hwnd, const AppProfile& profile, bool a
     int w = wr.right - wr.left;
     int h = wr.bottom - wr.top;
 
+    auto pal = get_palette(profile.theme_pack);
+
     // Caption bar background
     RECT cap_rc = {0, 0, w, kXpCaptionHeight};
-    HBRUSH cap_br = CreateSolidBrush(active ? kDarkTitleAct : kDarkTitleIn);
+    HBRUSH cap_br = CreateSolidBrush(active ? pal.title_act : pal.title_in);
     FillRect(hdc, &cap_rc, cap_br);
     DeleteObject(cap_br);
 
-    // Subtle dark outer borders (left, right, bottom)
-    HBRUSH border_br = CreateSolidBrush(kDarkBorder);
+    // Subtle outer borders (left, right, bottom)
+    HBRUSH border_br = CreateSolidBrush(pal.border);
     RECT left_b = {0, kXpCaptionHeight, kXpBorderWidth, h};
     RECT right_b = {w - kXpBorderWidth, kXpCaptionHeight, w, h};
     RECT bot_b = {0, h - kXpBorderWidth, w, h};
@@ -355,7 +409,7 @@ void ThemeEngine::paint_xp_nc_frame(HWND hwnd, const AppProfile& profile, bool a
             FillRect(hdc, &r, hb);
             DeleteObject(hb);
         }
-        HPEN pen = CreatePen(PS_SOLID, 1, active ? kDarkText : kDarkSubText);
+        HPEN pen = CreatePen(PS_SOLID, 1, active ? pal.text : pal.subtext);
         HGDIOBJ oldp = SelectObject(hdc, pen);
         int cx = (r.left + r.right) / 2;
         int cy = (r.top + r.bottom) / 2;
@@ -388,7 +442,7 @@ void ThemeEngine::paint_xp_nc_frame(HWND hwnd, const AppProfile& profile, bool a
                              CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
     HGDIOBJ oldf = SelectObject(hdc, font);
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, active ? kDarkText : kDarkSubText);
+    SetTextColor(hdc, active ? pal.text : pal.subtext);
     RECT text_rc = {12, 0, rcMin.left - 8, kXpCaptionHeight};
     DrawTextW(hdc, title, -1, &text_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     SelectObject(hdc, oldf);

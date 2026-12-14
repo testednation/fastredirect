@@ -15,26 +15,35 @@
 
 **FastRedirect** scans for legacy Windows applications (16-bit DOS/Win16 through Win32 XP–11 and legacy console apps) and modernizes them with:
 
-- **Tiered GDI-to-GPU Translation**: Intercepts core Win32 GDI/USER32 rendering (`BeginPaint`/`EndPaint`, `FillRect`, `Rectangle`, `RoundRect`, `Ellipse`, `LineTo`, `ExtTextOutW`, `DrawTextW`, `BitBlt`/`StretchBlt`) with shared GDI-interop surfaces so unhooked GDI calls and native child controls (`BUTTON`, `EDIT`, `LISTBOX`) stay visible and responsive.
-- **Full Smart-Dark & Modern Styling Pipeline**:
+- **Tiered GDI-to-GPU Translation + Memory-DC Vector/DirectWrite Replay**: Intercepts core Win32 GDI/USER32 rendering (`BeginPaint`/`EndPaint`, `FillRect`, `Rectangle`, `RoundRect`, `Ellipse`, `LineTo`, `ExtTextOutW`, `DrawTextW`, `BitBlt`/`StretchBlt`, `CreateCompatibleDC`/`DeleteDC`) with shared GDI-interop surfaces AND vector/text command recording on offscreen memory DCs so flicker-free double-buffered legacy apps replay natively at full monitor DPI.
+- **Full Smart-Dark, 6 Theme Packs & Modern Styling Pipeline**:
+  - **6 Built-in Theme Packs**: `Win11 Dark`, `Mica Light`, `Midnight OLED`, `Solarized Dark`, `Retro Aero`, and `XP Luna Dark` (selectable per-app, via `--theme`, or live via the in-app tweaker).
   - **Windows 11**: DWM Mica / Mica Alt / Acrylic (`DWMWA_SYSTEMBACKDROP_TYPE`), Dark Titlebar (`DWMWA_USE_IMMERSIVE_DARK_MODE`), Rounded Corners, and `uxtheme.dll` dark scrollbars/menus (`DarkMode_Explorer`).
   - **Windows 10**: Acrylic/Blur composition (`SetWindowCompositionAttribute`), Dark Titlebar, and dark `uxtheme` controls.
   - **Windows 7 / Vista**: DWM BlurBehind (`DwmEnableBlurBehindWindow`) + dark control theming.
   - **Windows XP SP3 (or `--force-xp-chrome` on any OS)**: Custom rounded dark non-client frame (`WM_NCCALCSIZE` / `WM_NCPAINT` / `WM_NCHITTEST`) with Win11-style caption buttons.
   - **Client-Area Dark Mode**: `GetSysColor` / `GetSysColorBrush` / `WM_CTLCOLOR*` remapping plus an embedded **HLSL Smart-Dark Luminance Shader** (PS 4.0 on D3D11, PS 2.0 on D3D9, with CPU fallback) for apps that hardcode literal `RGB(255,255,255)`.
+- **Live In-App Tweaker (`Ctrl+Shift+F12`), Frame Pacer (`--fps N`) & Crash-Watchdog ("Safe Mode")**:
+  - Press **`Ctrl+Shift+F12`** inside any modernized app to toggle an on-screen GPU overlay to cycle Theme Packs, Smart-Dark mode/strength, HUD, VSync, XP Chrome, or MemDC Vector Replay live and save straight to `fastredirect.json`.
+  - Optional high-precision QPC FPS Limiter (`--fps N`) for uncapped 90s/2000s apps.
+  - Automatic **Crash-Watchdog** tracks rapid startup crashes in `%LOCALAPPDATA%\FastRedirect\watchdog.json` and automatically switches repeat-crashing apps into Chrome-only Safe Mode.
 - **Virtual-DPI Layout + Native-DPI GPU Rendering**: Declares Per-Monitor V2 DPI awareness so swapchains and DirectWrite text rasterize at native physical monitor DPI while preserving legacy 96-DPI layouts.
 - **Four Non-Exclusive Delivery Modes** (all loading `fr_runtime32.dll` / `fr_runtime64.dll`):
   1. **Suspended-Launch Injector** (`fastredirect launch`, with automatic cross-bitness `x86` ↔ `x64` routing via `fr_inject32.exe` / `fr_inject64.exe`).
   2. **Windows IFEO Debugger Integration** (`fastredirect ifeo add/remove/list`) using `DEBUG_ONLY_THIS_PROCESS` + `DebugActiveProcessStop` to avoid recursion.
   3. **Drop-in Proxy DLL Wrapper** (`fastredirect wrap` / `unwrap`) deploying a forwarding `version.dll` + runtime DLL beside the target `.exe`.
   4. **Static PE Patcher** (`fastredirect patch` / `unpatch`) appending a `.fredir` import section (`fr_runtimeXX.dll` ordinal `#1`), updating `RT_MANIFEST` for ComCtl32 v6 + Per-Monitor V2 DPI, recalculating PE checksums, guarding signed/system binaries, and keeping atomic `.exe.bak` backups.
-- **Legacy Console GPU Renderer & 16-bit DOS/Win16 Delegation**: Renders Win32 console streams in a modern GPU window with ANSI color support and delegates 16-bit `MZ` (DOS) / `NE` (Win16) binaries to DOSBox-X / otvdm on 64-bit Windows (styling their host windows) or native NTVDM on 32-bit XP.
-- **UltraFind (NTFS MFT + Parallel Multi-Threaded Drive Indexer)**: Enumerates whole NTFS volumes directly via `FSCTL_ENUM_USN_DATA` (`MFT_ENUM_DATA_V0`, compatible from XP through Win11) with automatic multi-threaded Win32 directory fallback, live running-process discovery (`--running`), and a fast `FRIDX001` binary index cache.
-- **UltraSearch (Everything-Style Instant Query Engine)**: Sub-millisecond structured search across indexed apps supporting multi-term AND, wildcards (`*`, `?`), `-negation`, `|` OR values, `bits:16|32|64`, `kind:dos16|win16|console|legacy|modern`, `score>=70`, `size>100k`, `imports:gdi32|ddraw|msvbvm60`, `status:patched|wrapped|signed|clean`, `manifest:nodpi|nocomctl`, `path:`, and 8 built-in presets.
-- **Live GPU HUD Overlay (`--hud` / `FR_HUD=1`)**: Optional corner overlay displaying the active GPU backend, DPI scale, and frame counter.
-- **Curated Framework Presets**: Auto-detects `VB6` (`msvbvm60.dll`), `MFC` (`mfc42.dll`), `DirectDraw/D3D8` (`ddraw.dll`), `Delphi/VCL`, `Legacy Qt`, `Tcl/Tk`, and `.NET WinForms` (searchable via `framework:vb6|mfc|ddraw`) and applies safe, tuned defaults automatically.
-- **Live Process Hot-Attach (`fastredirect attach <pid|app.exe>`)**: Cross-bitness (`x64` ↔ `x86`) hot-injection into already-running legacy apps with automatic `EnumWindows` retro-styling of open windows.
-- **Global Hotkey (`Ctrl+Alt+F`), System Tray (`--tray`) & Bulk Batch Operations**: Summon UltraSearch from anywhere on Windows, run in the system tray, and multi-select (`Ctrl+A` / `Ctrl+Click`) to batch deploy proxies, patch, or unpatch multiple legacy apps in one step.
+- **UltraFind v2 (Everything SDK + NTFS MFT + USN Delta Sync + Shortcuts & Duplicates)**:
+  - **VoidTools Everything Dynamic SDK Bridge** (`Everything64.dll` / `Everything32.dll` bundled): sub-50ms instant machine-wide indexing when Everything is running, falling back seamlessly to **NTFS MFT (`FSCTL_ENUM_USN_DATA`)** and multi-threaded Win32 traversal.
+  - **NTFS USN Journal Live Delta Sync (`FRIDX002`)**: incrementally adds/updates/removes executables in milliseconds (`--sync` and 15-second background tray sync).
+  - **Desktop/Start Menu `.lnk` Shortcut Scanner (`--shortcuts`)** and **Duplicate Executable Detector (`--duplicates`)**.
+- **UltraSearch (Everything-Style Instant Query Engine)**: Sub-millisecond structured search across indexed apps supporting multi-term AND, wildcards (`*`, `?`), `-negation`, `|` OR values, `bits:16|32|64`, `kind:dos16|win16|console|legacy|modern`, `framework:vb6|mfc|ddraw|mshtml|webview2`, `score>=70`, `size>100k`, `imports:`, `status:patched|wrapped|signed|clean`, `manifest:nodpi|nocomctl`, `path:`, `--stdout` piping, and 9 built-in presets.
+- **Ecosystem & Deep Windows Shell Integrations**:
+  - **UltraView2 Bridge (`fastredirect ultraview <exe>`)**: detects MSHTML/IE & WebView2 apps and deploys bitness-matched UltraView2 `WebView2Loader.dll` / `UltraViewShell.dll` loaders.
+  - **MyTerms Integration (`--myterms` / `use_myterms_console`)**: optionally routes legacy Win32 console binaries into MyTerms when installed.
+  - **StarLauncher & StarDesktop Catalog Export (`fastredirect export-catalog <out.json>`)**: exports structured JSON with direct launch commands and `fastredirect://` URIs.
+  - **Cascading Explorer Context Submenu (`fastredirect shell register-menu`)**, **`fastredirect://` Custom URI Protocol (`register-uri`)**, **Modernized Desktop Shortcut Creator (`fastredirect shortcut <exe>`)** inheriting target app icons, and **Shareable `.frprofile.json` Profiles** with built-in Community Classic Presets.
+- **Live Process Hot-Attach (`fastredirect attach`), GPU HUD (`--hud`), Global Hotkey (`Ctrl+Alt+F`), System Tray (`--tray`) & Multi-Select Batch Ops**.
 
 ---
 
@@ -73,7 +82,7 @@ Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **N
 .\tests\verify_all.ps1
 
 # Build Inno Setup unified installer + Portable ZIP + SHA256SUMS.txt into release/
-.\scripts\package_release.ps1 -Version 1.0.0
+.\scripts\package_release.ps1 -Version 2.0.0
 ```
 
 Staged binaries in `dist/`:
@@ -98,19 +107,28 @@ Staged binaries in `dist/`:
 .\dist\fastredirect.exe scan "C:\LegacyApps"
 .\dist\fastredirect.exe scan --installed --json
 
-# UltraFind: whole-drive NTFS MFT (or parallel fallback) indexing + running processes
-.\dist\fastredirect.exe ultrafind C:\
+# UltraFind v2: Everything SDK / NTFS MFT indexing, live USN delta sync, shortcuts & duplicates
+.\dist\fastredirect.exe ultrafind --best
+.\dist\fastredirect.exe ultrafind --sync
+.\dist\fastredirect.exe ultrafind --shortcuts
+.\dist\fastredirect.exe ultrafind --duplicates
 .\dist\fastredirect.exe ultrafind --running
 
-# UltraSearch: sub-millisecond structured query against the cached UltraFind index
+# UltraSearch: sub-millisecond structured query (table, JSON, or --stdout for scripting)
 .\dist\fastredirect.exe ultrasearch "kind:legacy bits:32 score>=70 imports:gdi32 -signed"
-.\dist\fastredirect.exe ultrasearch "imports:msvbvm60|mfc42|ddraw" --json
+.\dist\fastredirect.exe ultrasearch "framework:mshtml|webview2" --stdout
 
-# Inspect a single binary (PE32/PE32+/MZ/NE headers, manifest, imports, legacy score)
-.\dist\fastredirect.exe inspect .\dist\samples\legacy_gdi_app32.exe
+# Launch with Theme Pack, FPS limiter, Win11 Mica & GPU HUD (press Ctrl+Shift+F12 for Live Tweaker!)
+.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --theme midnight_oled --backdrop mica --fps 60 --hud
 
-# Launch a legacy app with modern GPU rendering, Win11 Mica styling & optional live GPU HUD
-.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --backend dcomp --backdrop mica --hud
+# Companion & Windows Shell Integrations
+.\dist\fastredirect.exe ultraview "C:\LegacyApps\OldBrowserApp.exe"
+.\dist\fastredirect.exe shortcut "C:\LegacyApps\OldApp.exe"
+.\dist\fastredirect.exe export-catalog "starlauncher_catalog.json"
+.\dist\fastredirect.exe shell register-menu
+.\dist\fastredirect.exe shell register-uri
+.\dist\fastredirect.exe profile export OldApp.exe OldApp.frprofile.json
+.\dist\fastredirect.exe watchdog reset
 
 # Hot-attach live to an already-running legacy app (auto-routes x86/x64 & retro-styles open windows)
 .\dist\fastredirect.exe attach legacy_gdi_app32.exe
@@ -142,7 +160,8 @@ Staged binaries in `dist/`:
 
 <p align="center">
   <img src="assets/gui_preview.png" alt="FastRedirect Studio GUI" width="820" /><br/>
-  <img src="assets/ultrasearch_preview.png" alt="FastRedirect Studio — UltraFind & UltraSearch" width="820" />
+  <img src="assets/ultrasearch_preview.png" alt="FastRedirect Studio — UltraFind & UltraSearch" width="820" /><br/>
+  <img src="assets/diagnostics_preview.png" alt="FastRedirect Studio — Capabilities & Companion Integrations" width="820" />
 </p>
 
 Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Windows/XP) to scan folders or installed apps asynchronously, drag-and-drop legacy `.exe` files, inspect PE/MZ/NE headers and legacy scores live, edit `fastredirect.json` profiles, manage IFEO auto-hooks, and launch, wrap, or patch with one click.
