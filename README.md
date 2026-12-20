@@ -204,3 +204,32 @@ Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Win
 ## License
 
 MIT License. Includes vendored [MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-Clause).
+
+<!-- latest-release:start -->
+## Latest release: FastRedirect v2.0.1
+
+Released 2026-12-16. [Release notes](https://gitlab.com/ibay770/fastredirect/-/releases/v2.0.1)
+
+Downloads:
+- [fastredirect-v2.0.1-setup-x86.exe (Inno Setup installer, x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect-v2.0.1-setup-x86.exe)
+- [fastredirect-v2.0.1-setup-x64.exe (Inno Setup installer, x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect-v2.0.1-setup-x64.exe)
+- [fastredirect-v2.0.1-portable-x86.zip (Portable ZIP, 32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect-v2.0.1-portable-x86.zip)
+- [version-x86.dll (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/version-x86.dll)
+- [legacy_gdi_app32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/legacy_gdi_app32.exe)
+- [legacy_console_app32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/legacy_console_app32.exe)
+- [hardcoded_white_app32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/hardcoded_white_app32.exe)
+- [fr_runtime32.dll (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fr_runtime32.dll)
+- [fr_inject32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fr_inject32.exe)
+- [fastredirect_ui32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect_ui32.exe)
+- [fastredirect32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect32.exe)
+- [fastredirect-v2.0.1-portable.zip (Portable ZIP)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect-v2.0.1-portable.zip)
+- [version.dll (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/version.dll)
+- [legacy_gdi_app64.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/legacy_gdi_app64.exe)
+- [legacy_console_app64.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/legacy_console_app64.exe)
+- [hardcoded_white_app64.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/hardcoded_white_app64.exe)
+- [fr_runtime64.dll (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fr_runtime64.dll)
+- [fr_inject64.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fr_inject64.exe)
+- [fastredirect_ui.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect_ui.exe)
+- [fastredirect.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect.exe)
+
+<!-- latest-release:end -->
