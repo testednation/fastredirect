@@ -10,6 +10,7 @@
 #include "fastredirect/common.h"
 #include "fastredirect/config.h"
 #include "fastredirect/console_renderer.h"
+#include "fastredirect/downloader.h"
 #include "fastredirect/dpi_mapper.h"
 #include "fastredirect/injector.h"
 #include "fastredirect/integrations.h"
@@ -21,6 +22,7 @@
 #include "fastredirect/ultrafind.h"
 #include "fastredirect/ultrasearch.h"
 #include "fastredirect/watchdog.h"
+#include "fastredirect/watcher.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -40,6 +42,9 @@ using namespace fr::ui;
 static constexpr UINT WM_APP_SCAN_DONE = WM_APP + 10;
 static constexpr UINT WM_APP_UFIND_DONE = WM_APP + 11;
 static constexpr UINT WM_APP_TRAY_ICON = WM_APP + 12;
+static constexpr UINT WM_APP_COMPANION_DONE = WM_APP + 13;
+static constexpr UINT WM_APP_WATCH_EVENT = WM_APP + 14;
+static constexpr UINT WM_APP_UPDATE_DONE = WM_APP + 15;
 static constexpr int  FR_HOTKEY_USEARCH = 1;
 static constexpr UINT FR_TRAY_UID = 9001;
 
@@ -99,6 +104,7 @@ enum ControlIds : int {
     IDM_CTX_COPY_PATH,
     IDM_CTX_SHORTCUT,
     IDM_CTX_ULTRAV,
+    IDM_CTX_DGVOODOO,
     IDM_CTX_WRAP,
     IDM_CTX_PATCH,
     IDM_CTX_UNPATCH,
@@ -106,6 +112,7 @@ enum ControlIds : int {
     IDM_TRAY_USEARCH = 2101,
     IDM_TRAY_OPEN,
     IDM_TRAY_RUNNING,
+    IDM_TRAY_WATCHER,
     IDM_TRAY_EXIT,
 
     // Config tab controls
@@ -130,6 +137,8 @@ enum ControlIds : int {
     IDC_CFG_CHK_MEMDC,
     IDC_CFG_CHK_WATCHDOG,
     IDC_CFG_CHK_MYTERMS,
+    IDC_CFG_CHK_MODFONTS,
+    IDC_CFG_CHK_WATCH,
     IDC_CFG_BTN_SAVE,
     IDC_CFG_BTN_RELOAD,
     IDC_CFG_BTN_EXPORT_PROF,
@@ -150,6 +159,12 @@ enum ControlIds : int {
     IDC_DIAG_BTN_SHELL_MENU,
     IDC_DIAG_BTN_SHELL_URI,
     IDC_DIAG_BTN_EXPORT_CAT,
+    IDC_DIAG_BTN_INST_OTVDM,
+    IDC_DIAG_BTN_INST_DOSBOX,
+    IDC_DIAG_BTN_INST_DGVOODOO,
+    IDC_DIAG_BTN_INST_MYTERMS,
+    IDC_DIAG_BTN_WATCHER,
+    IDC_DIAG_BTN_UPDATE,
 
     // Status bar label
     IDC_STATUS = 1500
@@ -239,8 +254,12 @@ struct StudioApp {
     HWND cfg_memdc = nullptr;
     HWND cfg_watchdog = nullptr;
     HWND cfg_myterms = nullptr;
+    HWND cfg_modfonts = nullptr;
+    HWND cfg_watch = nullptr;
 
     std::vector<fr::CompanionInfo> companions;
+    fr::ProgramWatcher watcher;
+    bool busy_download = false;
 
     HWND ifeo_list = nullptr;
     HWND ifeo_edit = nullptr;
@@ -550,6 +569,8 @@ struct StudioApp {
         SendMessageW(cfg_memdc,      BM_SETCHECK, d.memdc_vector_replay ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_watchdog,   BM_SETCHECK, d.safe_mode_watchdog ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_myterms,    BM_SETCHECK, d.use_myterms_console ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(cfg_modfonts,   BM_SETCHECK, d.modernize_fonts ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(cfg_watch,      BM_SETCHECK, config.watch_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
     }
 
     void save_controls_to_config() {
@@ -582,6 +603,8 @@ struct StudioApp {
         d.memdc_vector_replay = SendMessageW(cfg_memdc, BM_GETCHECK, 0, 0) == BST_CHECKED;
         d.safe_mode_watchdog = SendMessageW(cfg_watchdog, BM_GETCHECK, 0, 0) == BST_CHECKED;
         d.use_myterms_console = SendMessageW(cfg_myterms, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        d.modernize_fonts = SendMessageW(cfg_modfonts, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        config.watch_enabled = SendMessageW(cfg_watch, BM_GETCHECK, 0, 0) == BST_CHECKED;
 
         if (config.save_to_file(config_path)) {
             set_status(L"Saved configuration to " + config_path);
@@ -724,6 +747,8 @@ struct StudioApp {
         MoveWindow(cfg_memdc,      rx, cy + S(144), S(230), S(22), TRUE);
         MoveWindow(cfg_watchdog,   rx, cy + S(168), S(230), S(22), TRUE);
         MoveWindow(cfg_myterms,    rx, cy + S(192), S(230), S(22), TRUE);
+        MoveWindow(cfg_modfonts,   rx + S(240), cy,         S(210), S(22), TRUE);
+        MoveWindow(cfg_watch,      rx + S(240), cy + S(24), S(210), S(22), TRUE);
 
         int emu_y = S(380);
         int path_w = std::max(S(240), cw - S(300));
@@ -746,13 +771,21 @@ struct StudioApp {
         MoveWindow(GetDlgItem(hwnd, IDC_IFEO_BTN_REFRESH), cx + S(596), S(114), S(100), S(32), TRUE);
         MoveWindow(ifeo_list, cx + S(16), S(162), cw - S(32), h - S(220), TRUE);
 
-        // Tab 4: Diagnostics shell & quick launch buttons
-        int sy_btn = S(462);
-        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_SHELL_MENU),   cx + S(16),  sy_btn, S(200), S(32), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_SHELL_URI),    cx + S(226), sy_btn, S(200), S(32), TRUE);
-        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_EXPORT_CAT),   cx + S(436), sy_btn, S(210), S(32), TRUE);
+        // Tab 4: Diagnostics inline companion installers, shell & quick launch buttons
+        int inst_y = S(408);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_INST_OTVDM),    cx + S(16),  inst_y, S(136), S(28), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_INST_DOSBOX),   cx + S(160), inst_y, S(146), S(28), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_INST_DGVOODOO), cx + S(314), inst_y, S(152), S(28), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_INST_MYTERMS),  cx + S(474), inst_y, S(140), S(28), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_UPDATE),        cx + S(622), inst_y, S(132), S(28), TRUE);
 
-        int dy = S(506);
+        int sy_btn = S(472);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_SHELL_MENU),   cx + S(16),  sy_btn, S(186), S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_SHELL_URI),    cx + S(210), sy_btn, S(178), S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_EXPORT_CAT),   cx + S(396), sy_btn, S(180), S(32), TRUE);
+        MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_WATCHER),      cx + S(584), sy_btn, S(170), S(32), TRUE);
+
+        int dy = S(514);
         MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_DCOMP),   cx + S(16),  dy, S(200), S(32), TRUE);
         MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_XP),      cx + S(226), dy, S(200), S(32), TRUE);
         MoveWindow(GetDlgItem(hwnd, IDC_DIAG_BTN_TEST_CONSOLE), cx + S(436), dy, S(210), S(32), TRUE);
@@ -1160,6 +1193,8 @@ void create_all_controls(HWND hwnd) {
     g_app.cfg_memdc      = make_ctrl(2, L"BUTTON", L"MemDC Vector/Text Replay",    BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MEMDC);
     g_app.cfg_watchdog   = make_ctrl(2, L"BUTTON", L"Crash-Watchdog Safe Mode",    BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_WATCHDOG);
     g_app.cfg_myterms    = make_ctrl(2, L"BUTTON", L"Use MyTerms for Console Apps",BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MYTERMS);
+    g_app.cfg_modfonts   = make_ctrl(2, L"BUTTON", L"Modernize Legacy Fonts",      BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MODFONTS);
+    g_app.cfg_watch      = make_ctrl(2, L"BUTTON", L"Background Program Watcher",  BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_WATCH);
 
     make_btn(2, IDC_CFG_BTN_SAVE,        L"Save fastredirect.json", ButtonKind::Primary);
     make_btn(2, IDC_CFG_BTN_RELOAD,      L"Reload",                 ButtonKind::Secondary);
@@ -1176,12 +1211,18 @@ void create_all_controls(HWND hwnd) {
     g_app.ifeo_list = make_ctrl(3, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, 0, IDC_IFEO_LIST);
 
     // ===== TAB 4: SYSTEM & DIAGNOSTICS =====
-    make_btn(4, IDC_DIAG_BTN_SHELL_MENU,   L"Toggle Explorer Submenu",  ButtonKind::Secondary);
-    make_btn(4, IDC_DIAG_BTN_SHELL_URI,    L"Toggle fastredirect://",   ButtonKind::Secondary);
-    make_btn(4, IDC_DIAG_BTN_EXPORT_CAT,   L"Export Launcher Catalog",  ButtonKind::Secondary);
-    make_btn(4, IDC_DIAG_BTN_TEST_DCOMP,   L"Test DComp + Mica Sample", ButtonKind::Primary);
-    make_btn(4, IDC_DIAG_BTN_TEST_XP,      L"Test XP D3D9 + Chrome",    ButtonKind::Secondary);
-    make_btn(4, IDC_DIAG_BTN_TEST_CONSOLE, L"Test GPU Console Sample",  ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_INST_OTVDM,    L"Install otvdm",            ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_INST_DOSBOX,   L"Install DOSBox-X",         ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_INST_DGVOODOO, L"Install dgVoodoo2",        ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_INST_MYTERMS,  L"Install MyTerms",          ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_UPDATE,        L"Check Updates",            ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_SHELL_MENU,    L"Toggle Explorer Submenu",  ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_SHELL_URI,     L"Toggle fastredirect://",   ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_EXPORT_CAT,    L"Export Launcher Catalog",  ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_WATCHER,       L"Toggle Live Watcher",      ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_TEST_DCOMP,    L"Test DComp + Mica Sample", ButtonKind::Primary);
+    make_btn(4, IDC_DIAG_BTN_TEST_XP,       L"Test XP D3D9 + Chrome",    ButtonKind::Secondary);
+    make_btn(4, IDC_DIAG_BTN_TEST_CONSOLE,  L"Test GPU Console Sample",  ButtonKind::Secondary);
 
     // Status bar
     auto& os = fr::OsLoader::instance();
@@ -1469,9 +1510,9 @@ void paint_main_canvas(HWND hwnd, HDC hdc, int w, int h) {
             y += g_app.S(26);
         }
 
-        // Companion Integrations card (2-column grid)
-        RECT card2 = {cx, g_app.S(266), cx + cw, g_app.S(416)};
-        draw_card(mem, card2, L"Companion Integrations & Shell Registration", g_app.res.font_semibold);
+        // Companion Integrations card (2-column grid + inline installer row)
+        RECT card2 = {cx, g_app.S(266), cx + cw, g_app.S(444)};
+        draw_card(mem, card2, L"Companion Integrations (Inline Download & Auto-Discovery)", g_app.res.font_semibold);
 
         int col_w = (cw - g_app.S(40)) / 2;
         for (size_t i = 0; i < g_app.companions.size() && i < 8; ++i) {
@@ -1502,11 +1543,13 @@ void paint_main_canvas(HWND hwnd, HDC hdc, int w, int h) {
             DrawTextW(mem, det.c_str(), -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
 
-        RECT card3 = {cx, g_app.S(426), cx + cw, g_app.S(550)};
+        RECT card3 = {cx, g_app.S(450), cx + cw, g_app.S(558)};
         std::wstring shell_hdr = L"Shell Hooks (Explorer: " +
                                  std::wstring(fr::ShellIntegration::is_explorer_context_menu_registered() ? L"ON" : L"OFF") +
-                                 L" | fastredirect://: " +
+                                 L" | URI: " +
                                  std::wstring(fr::ShellIntegration::is_uri_protocol_registered() ? L"ON" : L"OFF") +
+                                 L" | Live Watcher: " +
+                                 std::wstring(g_app.watcher.is_running() ? L"ACTIVE" : L"OFF") +
                                  L") & Sample Verification";
         draw_card(mem, card3, shell_hdr.c_str(), g_app.res.font_semibold);
     }
@@ -1628,11 +1671,79 @@ void restore_from_tray(HWND hwnd, bool focus_ultrasearch) {
     }
 }
 
+void show_tray_balloon(HWND hwnd, const std::wstring& title, const std::wstring& body) {
+    if (!g_app.tray_active) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = FR_TRAY_UID;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO;
+    wcsncpy(nid.szInfoTitle, title.c_str(), 63);
+    wcsncpy(nid.szInfo, body.c_str(), 255);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+void start_live_watcher(HWND hwnd) {
+    if (g_app.watcher.is_running()) return;
+    fr::WatchOptions wopts;
+    wopts.mode = fr::parse_watch_mode(g_app.config.watch_mode);
+    wopts.min_score = g_app.config.watch_min_score;
+    wopts.runtime_dir = fr::get_module_dir_w();
+    wopts.watch_always = g_app.config.watch_always;
+    wopts.watch_ignore = g_app.config.watch_ignore;
+    g_app.watcher.start(wopts, [hwnd](const fr::WatchEvent& ev) {
+        auto* copy = new fr::WatchEvent(ev);
+        PostMessageW(hwnd, WM_APP_WATCH_EVENT, 0, reinterpret_cast<LPARAM>(copy));
+    });
+}
+
+struct CompanionInstallReq {
+    HWND target = nullptr;
+    std::string id;
+    fr::GlobalConfig cfg;
+};
+
+DWORD WINAPI companion_install_thread(LPVOID param) {
+    auto* req = reinterpret_cast<CompanionInstallReq*>(param);
+    auto* msg_out = new std::string();
+    bool ok = fr::CompanionManager::install_companion(
+        req->id, req->cfg, fr::GlobalConfig::default_user_config_path(), nullptr, *msg_out);
+    PostMessageW(req->target, WM_APP_COMPANION_DONE, ok ? 1 : 0, reinterpret_cast<LPARAM>(msg_out));
+    delete req;
+    return 0;
+}
+
+DWORD WINAPI update_check_thread(LPVOID param) {
+    HWND target = reinterpret_cast<HWND>(param);
+    auto* res = new fr::UpdateCheckResult(fr::Updater::check_for_update());
+    PostMessageW(target, WM_APP_UPDATE_DONE, res->ok ? 1 : 0, reinterpret_cast<LPARAM>(res));
+    return 0;
+}
+
+void start_async_companion_install(HWND hwnd, const std::string& id) {
+    if (g_app.busy_download) {
+        g_app.set_status(L"A companion download is already in progress...");
+        return;
+    }
+    g_app.busy_download = true;
+    g_app.set_status(L"Downloading & installing " + fr::utf8_to_wide(id) + L" inline...");
+    auto* req = new CompanionInstallReq();
+    req->target = hwnd;
+    req->id = id;
+    req->cfg = g_app.config;
+    HANDLE h = CreateThread(nullptr, 0, &companion_install_thread, req, 0, nullptr);
+    if (h) CloseHandle(h);
+    else { delete req; g_app.busy_download = false; }
+}
+
 void show_tray_menu(HWND hwnd) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, IDM_TRAY_USEARCH, L"UltraSearch Quick Launch (Ctrl+Alt+F)");
     AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN,    L"Open FastRedirect Studio");
     AppendMenuW(menu, MF_STRING, IDM_TRAY_RUNNING, L"Scan Running Legacy Processes");
+    AppendMenuW(menu, MF_STRING | (g_app.watcher.is_running() ? MF_CHECKED : 0),
+                IDM_TRAY_WATCHER, L"Live Legacy Program Watcher");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT,    L"Exit FastRedirect");
     SetForegroundWindow(hwnd);
@@ -1655,6 +1766,7 @@ void show_us_context_menu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING, IDM_CTX_COPY_PATH,  L"Copy Full Path");
     AppendMenuW(menu, MF_STRING, IDM_CTX_SHORTCUT,   L"Create Modernized Desktop Shortcut");
     AppendMenuW(menu, MF_STRING, IDM_CTX_ULTRAV,     L"Deploy UltraView2 Bridge (WebView2/MSHTML)");
+    AppendMenuW(menu, MF_STRING, IDM_CTX_DGVOODOO,   L"Deploy dgVoodoo2 Bridge (DirectDraw/D3D8)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     std::wstring n_suffix = (items.size() > 1) ? (L" (" + std::to_wstring(items.size()) + L" selected)") : L"";
     AppendMenuW(menu, MF_STRING, IDM_CTX_WRAP,       (L"Deploy Proxy (version.dll)" + n_suffix).c_str());
@@ -1688,6 +1800,9 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_app.hotkey_registered = RegisterHotKey(hwnd, FR_HOTKEY_USEARCH, MOD_CONTROL | MOD_ALT, 'F') != FALSE;
             if (g_app.start_in_tray) {
                 add_tray_icon(hwnd);
+            }
+            if (g_app.config.watch_enabled) {
+                start_live_watcher(hwnd);
             }
             SetTimer(hwnd, 203, 15000, nullptr); // Background USN Journal delta sync when in tray
             if (!g_app.screenshot_path.empty()) {
@@ -1875,6 +1990,41 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_APP_COMPANION_DONE: {
+            auto* msg = reinterpret_cast<std::string*>(lp);
+            g_app.busy_download = false;
+            g_app.config = fr::GlobalConfig::load_for_current_process(fr::get_module_dir_w());
+            g_app.companions = fr::Integrations::detect_companions(g_app.config, fr::get_module_dir_w());
+            if (msg) {
+                g_app.set_status(fr::utf8_to_wide(*msg));
+                delete msg;
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        case WM_APP_UPDATE_DONE: {
+            auto* res = reinterpret_cast<fr::UpdateCheckResult*>(lp);
+            g_app.busy_download = false;
+            if (res) {
+                g_app.set_status(fr::utf8_to_wide(res->message));
+                delete res;
+            }
+            return 0;
+        }
+        case WM_APP_WATCH_EVENT: {
+            auto* ev = reinterpret_cast<fr::WatchEvent*>(lp);
+            if (ev) {
+                std::wstring fname = fr::get_filename_w(ev->exe_path);
+                std::wstring title = (ev->kind == fr::WatchEvent::Kind::NewProgramInstalled)
+                                         ? L"New Legacy Program Installed"
+                                         : (ev->auto_attached ? L"Auto-Modernized Legacy App" : L"Legacy App Detected");
+                std::wstring body = fname + L" — " + fr::utf8_to_wide(ev->action_message);
+                g_app.set_status(title + L": " + body);
+                show_tray_balloon(hwnd, title, body);
+                delete ev;
+            }
+            return 0;
+        }
         case WM_DROPFILES: {
             HDROP drop = reinterpret_cast<HDROP>(wp);
             UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
@@ -1942,6 +2092,17 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (id == IDM_TRAY_USEARCH) { restore_from_tray(hwnd, true); return 0; }
             if (id == IDM_TRAY_OPEN)    { restore_from_tray(hwnd, false); return 0; }
             if (id == IDM_TRAY_RUNNING) { restore_from_tray(hwnd, true); start_async_ultrafind(2); return 0; }
+            if (id == IDM_TRAY_WATCHER || id == IDC_DIAG_BTN_WATCHER) {
+                if (g_app.watcher.is_running()) {
+                    g_app.watcher.stop();
+                    g_app.set_status(L"Live Legacy Program Watcher stopped.");
+                } else {
+                    start_live_watcher(hwnd);
+                    g_app.set_status(L"Live Legacy Program Watcher active (monitoring new processes & installs).");
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (id == IDM_TRAY_EXIT)    { g_app.force_quit = true; DestroyWindow(hwnd); return 0; }
 
             // UltraSearch result actions (including multi-select batch ops & live hot-attach)
@@ -2005,6 +2166,12 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (id == IDC_US_BTN_ULTRAV || id == IDM_CTX_ULTRAV) {
                     std::string msg;
                     fr::Integrations::deploy_ultraview2_bridge(r.path, rt_dir, g_app.config, msg);
+                    g_app.set_status(fr::utf8_to_wide(msg));
+                    return 0;
+                }
+                if (id == IDM_CTX_DGVOODOO) {
+                    std::string msg;
+                    fr::Integrations::deploy_dgvoodoo2_bridge(r.path, rt_dir, g_app.config, msg);
                     g_app.set_status(fr::utf8_to_wide(msg));
                     return 0;
                 }
@@ -2182,7 +2349,21 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
 
-            // Diagnostics shell integration & quick tests
+            // Diagnostics inline companion installers, updater, shell integration & quick tests
+            if (id == IDC_DIAG_BTN_INST_OTVDM)    { start_async_companion_install(hwnd, "otvdm"); return 0; }
+            if (id == IDC_DIAG_BTN_INST_DOSBOX)   { start_async_companion_install(hwnd, "dosbox"); return 0; }
+            if (id == IDC_DIAG_BTN_INST_DGVOODOO) { start_async_companion_install(hwnd, "dgvoodoo2"); return 0; }
+            if (id == IDC_DIAG_BTN_INST_MYTERMS)  { start_async_companion_install(hwnd, "myterms"); return 0; }
+            if (id == IDC_DIAG_BTN_UPDATE) {
+                if (!g_app.busy_download) {
+                    g_app.busy_download = true;
+                    g_app.set_status(L"Checking GitLab Releases for FastRedirect updates...");
+                    HANDLE h = CreateThread(nullptr, 0, &update_check_thread, hwnd, 0, nullptr);
+                    if (h) CloseHandle(h);
+                    else g_app.busy_download = false;
+                }
+                return 0;
+            }
             if (id == IDC_DIAG_BTN_SHELL_MENU) {
                 std::string msg;
                 if (fr::ShellIntegration::is_explorer_context_menu_registered()) {
@@ -2345,6 +2526,7 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_DESTROY:
+            g_app.watcher.stop();
             if (g_app.hotkey_registered) {
                 UnregisterHotKey(hwnd, FR_HOTKEY_USEARCH);
                 g_app.hotkey_registered = false;

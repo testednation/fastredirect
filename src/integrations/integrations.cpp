@@ -1,4 +1,5 @@
 #include "fastredirect/integrations.h"
+#include "fastredirect/downloader.h"
 #include "fastredirect/pe_inspector.h"
 #include "fastredirect/json.h"
 #include <algorithm>
@@ -6,11 +7,6 @@
 namespace fr {
 
 namespace {
-
-bool dir_exists_w(const std::wstring& p) {
-    DWORD a = GetFileAttributesW(p.c_str());
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-}
 
 std::wstring first_existing_file(const std::vector<std::wstring>& candidates) {
     for (const auto& c : candidates) {
@@ -22,6 +18,32 @@ std::wstring first_existing_file(const std::vector<std::wstring>& candidates) {
 std::wstring first_existing_dir(const std::vector<std::wstring>& candidates) {
     for (const auto& c : candidates) {
         if (!c.empty() && dir_exists_w(c)) return c;
+    }
+    return L"";
+}
+
+std::wstring find_file_under(const std::wstring& root, const std::wstring& lower_name, int depth = 0) {
+    if (depth > 3 || root.empty() || !dir_exists_w(root)) return L"";
+    WIN32_FIND_DATAW fd = {};
+    HANDLE hf = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (hf == INVALID_HANDLE_VALUE) return L"";
+    std::vector<std::wstring> subs;
+    std::wstring found;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        std::wstring full = root + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            subs.push_back(full);
+        } else if (to_lower_w(fd.cFileName) == lower_name) {
+            found = full;
+            break;
+        }
+    } while (FindNextFileW(hf, &fd));
+    FindClose(hf);
+    if (!found.empty()) return found;
+    for (const auto& s : subs) {
+        found = find_file_under(s, lower_name, depth + 1);
+        if (!found.empty()) return found;
     }
     return L"";
 }
@@ -69,7 +91,24 @@ std::wstring Integrations::find_myterms_exe(const GlobalConfig& cfg, const std::
         cands.push_back(up + L"\\Documents\\MyTerms\\MyTerms.exe");
     }
     cands.push_back(runtime_dir + L"\\MyTerms.exe");
+    std::wstring inline_mt = find_file_under(CompanionManager::companion_dir("myterms"), L"myterms.exe");
+    if (!inline_mt.empty()) cands.push_back(inline_mt);
     return first_existing_file(cands);
+}
+
+std::wstring Integrations::find_dgvoodoo2_dir(const GlobalConfig& cfg, const std::wstring&) {
+    std::vector<std::wstring> cands;
+    if (!cfg.dgvoodoo_path.empty()) cands.push_back(utf8_to_wide(cfg.dgvoodoo_path));
+    std::wstring inline_dir = CompanionManager::companion_dir("dgvoodoo2");
+    if (dir_exists_w(inline_dir)) {
+        std::wstring cpl = find_file_under(inline_dir, L"dgvoodoocpl.exe");
+        cands.push_back(cpl.empty() ? inline_dir : get_directory_w(cpl));
+    }
+    cands.push_back(L"C:\\dgVoodoo2");
+    cands.push_back(L"C:\\Program Files\\dgVoodoo2");
+    cands.push_back(L"C:\\Program Files\\StarInstaller\\XPGameFixes\\dgVoodoo2");
+    cands.push_back(L"C:\\Program Files (x86)\\StarInstaller\\XPGameFixes\\dgVoodoo2");
+    return first_existing_dir(cands);
 }
 
 std::vector<CompanionInfo> Integrations::detect_companions(const GlobalConfig& cfg,
@@ -171,9 +210,11 @@ std::vector<CompanionInfo> Integrations::detect_companions(const GlobalConfig& c
         cands.push_back(L"C:\\DOSBox-X\\dosbox-x.exe");
         cands.push_back(L"C:\\Program Files\\DOSBox-X\\dosbox-x.exe");
         cands.push_back(L"C:\\Program Files (x86)\\DOSBox-0.74-3\\DOSBox.exe");
+        std::wstring inline_db = find_file_under(CompanionManager::companion_dir("dosbox"), L"dosbox-x.exe");
+        if (!inline_db.empty()) cands.push_back(inline_db);
         c.path = first_existing_file(cands);
         c.available = !c.path.empty();
-        c.detail = c.available ? "16-bit DOS delegator ready" : "Optional (install DOSBox-X for 16-bit DOS)";
+        c.detail = c.available ? "16-bit DOS delegator ready" : "Optional (click Install or: fastredirect companions install dosbox)";
         out.push_back(std::move(c));
     }
 
@@ -184,6 +225,9 @@ std::vector<CompanionInfo> Integrations::detect_companions(const GlobalConfig& c
         c.name = "otvdm (Win16)";
         std::vector<std::wstring> cands;
         if (!cfg.otvdm_path.empty()) cands.push_back(utf8_to_wide(cfg.otvdm_path));
+        std::wstring inline_ot = find_file_under(CompanionManager::companion_dir("otvdm"), L"otvdmw.exe");
+        if (inline_ot.empty()) inline_ot = find_file_under(CompanionManager::companion_dir("otvdm"), L"otvdm.exe");
+        if (!inline_ot.empty()) cands.push_back(inline_ot);
         cands.push_back(L"C:\\otvdm\\otvdmw.exe");
         cands.push_back(L"C:\\otvdm\\otvdm.exe");
         cands.push_back(L"C:\\Program Files\\otvdm\\otvdmw.exe");
@@ -194,7 +238,7 @@ std::vector<CompanionInfo> Integrations::detect_companions(const GlobalConfig& c
         cands.push_back(L"C:\\Program Files (x86)\\StarInstaller\\WineVDM\\otvdm.exe");
         c.path = first_existing_file(cands);
         c.available = !c.path.empty();
-        c.detail = c.available ? "16-bit Win16 delegator ready" : "Optional (install otvdm for Win16 NE apps)";
+        c.detail = c.available ? "16-bit Win16 delegator ready" : "Optional (click Install or: fastredirect companions install otvdm)";
         out.push_back(std::move(c));
     }
 
@@ -203,15 +247,9 @@ std::vector<CompanionInfo> Integrations::detect_companions(const GlobalConfig& c
         CompanionInfo c;
         c.id = "dgvoodoo2";
         c.name = "dgVoodoo2";
-        std::vector<std::wstring> cands;
-        if (!cfg.dgvoodoo_path.empty()) cands.push_back(utf8_to_wide(cfg.dgvoodoo_path));
-        cands.push_back(L"C:\\dgVoodoo2");
-        cands.push_back(L"C:\\Program Files\\dgVoodoo2");
-        cands.push_back(L"C:\\Program Files\\StarInstaller\\XPGameFixes\\dgVoodoo2");
-        cands.push_back(L"C:\\Program Files (x86)\\StarInstaller\\XPGameFixes\\dgVoodoo2");
-        c.path = first_existing_dir(cands);
+        c.path = find_dgvoodoo2_dir(cfg, runtime_dir);
         c.available = !c.path.empty();
-        c.detail = c.available ? "DirectDraw/D3D8 GPU wrapper available" : "Optional (for legacy DirectDraw/D3D8 titles)";
+        c.detail = c.available ? "DirectDraw/D3D8 GPU wrapper available" : "Optional (click Install or: fastredirect companions install dgvoodoo2)";
         out.push_back(std::move(c));
     }
 
@@ -291,6 +329,105 @@ bool Integrations::deploy_ultraview2_bridge(const std::wstring& target_exe,
     out_msg = "Deployed " + std::to_string(copied) + " UltraView2 (" + std::to_string(info.bits) +
               "-bit) bridge DLL(s) beside " + wide_to_utf8(get_filename_w(target_exe)) +
               " from " + wide_to_utf8(uv_dir);
+    return true;
+}
+
+bool Integrations::deploy_dgvoodoo2_bridge(const std::wstring& target_exe,
+                                           const std::wstring& runtime_dir,
+                                           const GlobalConfig& cfg,
+                                           std::string& out_msg) {
+    auto info = inspect_binary(target_exe);
+    if (!info.valid || (info.bits != 32 && info.bits != 64)) {
+        out_msg = "Target is not a valid 32-bit or 64-bit Win32 executable.";
+        return false;
+    }
+
+    std::wstring dg_dir = find_dgvoodoo2_dir(cfg, runtime_dir);
+    if (dg_dir.empty()) {
+        out_msg = "dgVoodoo2 not found. Run 'fastredirect companions install dgvoodoo2' to download it inline.";
+        return false;
+    }
+
+    std::wstring sub = (info.bits == 64) ? L"\\MS\\x64" : L"\\MS\\x86";
+    std::wstring alt = (info.bits == 64) ? L"\\x64" : L"\\x86";
+    std::wstring app_dir = get_directory_w(target_exe);
+
+    const wchar_t* dll_names[] = {L"DDraw.dll", L"D3DImm.dll", L"D3D8.dll"};
+    int copied = 0;
+
+    for (const wchar_t* dn : dll_names) {
+        std::vector<std::wstring> cands = {
+            dg_dir + sub + L"\\" + dn,
+            dg_dir + alt + L"\\" + dn,
+            dg_dir + L"\\" + dn
+        };
+        std::wstring chosen;
+        for (const auto& cand : cands) {
+            if (!file_exists_w(cand)) continue;
+            auto bi = inspect_binary(cand);
+            if (bi.valid && bi.bits == info.bits) {
+                chosen = cand;
+                break;
+            }
+        }
+        if (chosen.empty()) continue;
+
+        std::wstring dst = app_dir + L"\\" + dn;
+        if (file_exists_w(dst) && !file_exists_w(dst + L".frbak")) {
+            CopyFileW(dst.c_str(), (dst + L".frbak").c_str(), TRUE);
+        }
+        if (CopyFileW(chosen.c_str(), dst.c_str(), FALSE)) {
+            ++copied;
+        }
+    }
+
+    if (copied == 0) {
+        out_msg = "No bitness-matched (" + std::to_string(info.bits) +
+                  "-bit) dgVoodoo2 DLLs found in " + wide_to_utf8(dg_dir);
+        return false;
+    }
+
+    // Write a clean watermark-free dgVoodoo.conf if one does not already exist
+    std::wstring conf_dst = app_dir + L"\\dgVoodoo.conf";
+    if (!file_exists_w(conf_dst)) {
+        const char* clean_conf =
+            "; Generated by FastRedirect v" FR_VERSION_STRING "\r\n"
+            "[General]\r\n"
+            "OutputAPI = bestavailable\r\n"
+            "ScalingMode = stretched_ar\r\n"
+            "[DirectX]\r\n"
+            "dgVoodooWatermark = false\r\n"
+            "FastVideoMemoryAccess = true\r\n"
+            "VRAM = 1024\r\n";
+        write_file_bytes(conf_dst, clean_conf, std::strlen(clean_conf));
+    }
+
+    out_msg = "Deployed " + std::to_string(copied) + " dgVoodoo2 (" + std::to_string(info.bits) +
+              "-bit) DLL(s) + dgVoodoo.conf beside " + wide_to_utf8(get_filename_w(target_exe)) +
+              " from " + wide_to_utf8(dg_dir);
+    return true;
+}
+
+bool Integrations::remove_dgvoodoo2_bridge(const std::wstring& target_exe, std::string& out_msg) {
+    std::wstring app_dir = get_directory_w(target_exe);
+    const wchar_t* files[] = {L"DDraw.dll", L"D3DImm.dll", L"D3D8.dll", L"D3D9.dll", L"dgVoodoo.conf"};
+    int removed = 0;
+    for (const wchar_t* fn : files) {
+        std::wstring dst = app_dir + L"\\" + fn;
+        std::wstring bak = dst + L".frbak";
+        if (file_exists_w(bak)) {
+            MoveFileExW(bak.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING);
+            ++removed;
+        } else if (file_exists_w(dst)) {
+            if (DeleteFileW(dst.c_str())) ++removed;
+        }
+    }
+    if (removed == 0) {
+        out_msg = "No dgVoodoo2 bridge files found beside " + wide_to_utf8(get_filename_w(target_exe));
+        return false;
+    }
+    out_msg = "Removed/restored " + std::to_string(removed) + " dgVoodoo2 file(s) beside " +
+              wide_to_utf8(get_filename_w(target_exe));
     return true;
 }
 

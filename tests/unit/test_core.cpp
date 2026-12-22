@@ -1,5 +1,7 @@
 #include "fastredirect/common.h"
 #include "fastredirect/config.h"
+#include "fastredirect/downloader.h"
+#include "fastredirect/gdi_translator.h"
 #include "fastredirect/injector.h"
 #include "fastredirect/integrations.h"
 #include "fastredirect/json.h"
@@ -10,6 +12,7 @@
 #include "fastredirect/ultrafind.h"
 #include "fastredirect/ultrasearch.h"
 #include "fastredirect/watchdog.h"
+#include "fastredirect/watcher.h"
 #include <MinHook.h>
 #include <cstdio>
 
@@ -307,6 +310,61 @@ int main() {
             SetEnvironmentVariableW(L"FR_CONFIG_PATH", nullptr);
             DeleteFileW(env_cfg_file.c_str());
             CHECK(loaded_env.defaults.fps_limit == 77, "GlobalConfig::load_for_current_process honored FR_CONFIG_PATH");
+        }
+
+        // 10. v2.1.0: SemVer updater, Companion catalog, Legacy Font Modernizer, WatchMode & ProgramWatcher
+        CHECK(fr::Updater::compare_semver("2.0.2", "v2.1.0") < 0, "Updater::compare_semver detected 2.0.2 < v2.1.0");
+        CHECK(fr::Updater::compare_semver("v2.1.0", "2.1.0") == 0, "Updater::compare_semver matched equal versions");
+        CHECK(fr::Updater::compare_semver("2.1.0", "v2.0.9") > 0, "Updater::compare_semver detected 2.1.0 > v2.0.9");
+        CHECK(fr::CompanionManager::catalog().size() >= 6, "CompanionManager catalog lists all 6 inline companions");
+
+        {
+            LOGFONTW lf = {};
+            wcscpy(lf.lfFaceName, L"MS Sans Serif");
+            CHECK(fr::GdiTranslator::modernize_logfont(lf) && wcscmp(lf.lfFaceName, L"Segoe UI") == 0,
+                  "Legacy font modernizer mapped MS Sans Serif -> Segoe UI");
+            wcscpy(lf.lfFaceName, L"Fixedsys");
+            CHECK(fr::GdiTranslator::modernize_logfont(lf) && wcscmp(lf.lfFaceName, L"Consolas") == 0,
+                  "Legacy font modernizer mapped Fixedsys -> Consolas");
+            wcscpy(lf.lfFaceName, L"Segoe UI");
+            CHECK(!fr::GdiTranslator::modernize_logfont(lf),
+                  "Legacy font modernizer left Segoe UI unchanged");
+        }
+
+        CHECK(fr::parse_watch_mode("auto-attach") == fr::WatchMode::AutoAttach, "Parsed watch mode auto-attach");
+        CHECK(fr::parse_watch_mode("rules_only") == fr::WatchMode::RulesOnly, "Parsed watch mode rules_only");
+        {
+            // Live FS install-drop watcher test on a temp directory
+            std::wstring watch_dir = std::wstring(tmp_dir) + L"fr_watch_unit_dir";
+            CreateDirectoryW(watch_dir.c_str(), nullptr);
+            std::wstring drop_exe = watch_dir + L"\\dropped_legacy.exe";
+            DeleteFileW(drop_exe.c_str());
+
+            fr::ProgramWatcher pw;
+            fr::WatchOptions wo;
+            wo.mode = fr::WatchMode::Notify;
+            wo.min_score = 50;
+            wo.watch_processes = false;
+            wo.watch_install_dirs = true;
+            wo.extra_dirs.push_back(watch_dir);
+            volatile LONG seen_drop = 0;
+            CHECK(pw.start(wo, [&](const fr::WatchEvent& ev) {
+                      if (ev.kind == fr::WatchEvent::Kind::NewProgramInstalled &&
+                          fr::to_lower_w(ev.exe_path) == fr::to_lower_w(drop_exe)) {
+                          InterlockedIncrement(&seen_drop);
+                      }
+                  }),
+                  "ProgramWatcher started FS install monitor");
+            Sleep(250);
+            CopyFileW(gdi_sample.c_str(), drop_exe.c_str(), FALSE);
+            for (int w = 0; w < 25 && InterlockedCompareExchange(&seen_drop, 0, 0) == 0; ++w) {
+                Sleep(100);
+            }
+            pw.stop();
+            CHECK(InterlockedCompareExchange(&seen_drop, 0, 0) > 0,
+                  "ProgramWatcher detected newly dropped legacy EXE in watched folder");
+            DeleteFileW(drop_exe.c_str());
+            RemoveDirectoryW(watch_dir.c_str());
         }
     }
 

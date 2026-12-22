@@ -60,10 +60,16 @@ public:
     bool on_begin_paint(HWND hwnd, HDC hdc, const PAINTSTRUCT& ps);
     void on_end_paint(HWND hwnd, const PAINTSTRUCT& ps);
 
-    // Live In-App Tweaker overlay (Ctrl+Shift+F12)
+    // Live In-App Tweaker overlay (Ctrl+Shift+F12) & Live A/B Bypass toggle (Ctrl+Shift+F11)
     bool toggle_tweaker();
     bool is_tweaker_visible() const { return tweaker_visible_; }
     bool handle_tweaker_key(WPARAM vk, HWND hwnd, AppProfile& shared_profile);
+
+    bool toggle_live_bypass();
+    bool is_live_bypass() const { return live_bypass_; }
+
+    // Substitute legacy bitmap/XP UI face names (MS Sans Serif, MS Shell Dlg, Tahoma, Fixedsys, etc.)
+    static bool modernize_logfont(LOGFONTW& lf);
 
     // Check if an HDC is currently bound to an active GPU paint session
     WindowGpuContext* find_active_context(HDC hdc);
@@ -97,6 +103,7 @@ private:
     Mutex mutex_;
     AppProfile profile_;
     bool tweaker_visible_ = false;
+    bool live_bypass_ = false;
     bool watchdog_marked_healthy_ = false;
     int64_t qpc_freq_ = 0;
     std::wstring tweaker_status_;

@@ -200,6 +200,43 @@ Assert-True ($LASTEXITCODE -eq 0) "ultrafind --shortcuts resolved Desktop/Start 
 & "$dist\fastredirect.exe" ultrafind --duplicates --index "$ufIdx" | Out-Null
 Assert-True ($LASTEXITCODE -eq 0) "ultrafind --duplicates executed cleanly"
 
+Write-Host "`n=== 14. Live E2E: v2.1.0 Companions, dgVoodoo2, Live Watcher, Modern Fonts & Self-Updater ===" -ForegroundColor Cyan
+$compOut = & "$dist\fastredirect.exe" companions list | Out-String
+Assert-True ($LASTEXITCODE -eq 0 -and $compOut -match "otvdm" -and $compOut -match "dosbox" -and $compOut -match "dgvoodoo2") "companions list reported installable companions"
+
+$dgDir = Join-Path $tmp "dg_test_app32"
+New-Item -ItemType Directory -Force -Path $dgDir | Out-Null
+Copy-Item "$dist\samples\legacy_gdi_app32.exe" "$dgDir\legacy_gdi_app32.exe" -Force
+& "$dist\fastredirect.exe" dgvoodoo "$dgDir\legacy_gdi_app32.exe"
+$dgRc = $LASTEXITCODE
+if ($dgRc -eq 0) {
+    Assert-True ((Test-Path "$dgDir\dgVoodoo.conf") -and (Test-Path "$dgDir\DDraw.dll")) "dgvoodoo deployed 32-bit DirectDraw/D3D8 bridge + dgVoodoo.conf"
+    & "$dist\fastredirect.exe" undgvoodoo "$dgDir\legacy_gdi_app32.exe"
+    Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path "$dgDir\DDraw.dll")) "undgvoodoo cleanly removed deployed dgVoodoo2 bridge"
+} else {
+    Write-Host "[INFO] dgVoodoo2 not installed on host; skipped local deploy check" -ForegroundColor Yellow
+}
+
+$logFonts = Join-Path $tmp "test_modern_fonts.log"
+$env:FR_LOG_FILE = $logFonts
+& "$dist\fastredirect.exe" launch "$dist\samples\legacy_gdi_app32.exe" --auto-exit-ms=700 --modern-fonts --wait
+Assert-True ($LASTEXITCODE -eq 0) "launch --modern-fonts exited cleanly"
+$txtFonts = if (Test-Path $logFonts) { Get-Content $logFonts -Raw } else { "" }
+Assert-True ($txtFonts -match "fonts=1") "Modern Fonts hook enabled (fonts=1)"
+$env:FR_LOG_FILE = ""
+
+$watchJob = Start-Process -FilePath "$dist\fastredirect.exe" -ArgumentList "watch --mode notify --min-score 60 --no-fs --duration-ms 2400" -RedirectStandardOutput "$tmp\watch_out.txt" -NoNewWindow -PassThru
+Start-Sleep -Milliseconds 450
+$watchedSample = Start-Process -FilePath "$dist\samples\legacy_gdi_app32.exe" -ArgumentList "--auto-exit-ms=1400" -PassThru
+$watchedSample.WaitForExit()
+$watchJob.WaitForExit()
+$watchOut = if (Test-Path "$tmp\watch_out.txt") { Get-Content "$tmp\watch_out.txt" -Raw } else { "" }
+Assert-True ($watchJob.ExitCode -eq 0 -and $watchOut -match "\[PROC\].*legacy_gdi_app32\.exe") "Live process watcher detected newly launched legacy_gdi_app32.exe"
+
+$updOut = & "$dist\fastredirect.exe" update | Out-String
+Write-Host $updOut
+Assert-True ($LASTEXITCODE -eq 0 -and $updOut -match "FastRedirect|Update available") "Self-updater queried GitLab Releases cleanly"
+
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 Write-Host "`n=== Verification Summary: $fails failure(s) ===" -ForegroundColor $(if ($fails -eq 0) { "Green" } else { "Red" })
 exit $fails

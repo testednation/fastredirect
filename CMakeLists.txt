@@ -163,6 +163,8 @@ add_library(fr_console STATIC
     src/console/dos_delegator.cpp
     src/integrations/integrations.cpp
     src/integrations/shell_integration.cpp
+    src/integrations/downloader.cpp
+    src/integrations/watcher.cpp
 )
 fr_apply_xp_flags(fr_console FALSE)
 target_link_libraries(fr_console PUBLIC fr_engine fr_injector)

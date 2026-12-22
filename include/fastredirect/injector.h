@@ -20,6 +20,7 @@ struct LaunchOptions {
     int env_fps_limit = 0;        // Optional FR_FPS_LIMIT override
     bool env_force_xp_chrome = false;
     bool env_show_hud = false;
+    bool env_modernize_fonts = false;
 };
 
 struct LaunchResult {

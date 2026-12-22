@@ -18,6 +18,7 @@ bool set_optional_env_vars(const LaunchOptions& opts) {
     }
     if (opts.env_force_xp_chrome) SetEnvironmentVariableA("FR_FORCE_XP_CHROME", "1");
     if (opts.env_show_hud) SetEnvironmentVariableA("FR_HUD", "1");
+    if (opts.env_modernize_fonts) SetEnvironmentVariableA("FR_MODERNIZE_FONTS", "1");
     return true;
 }
 

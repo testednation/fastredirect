@@ -48,6 +48,8 @@ using PfnBitBlt          = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int,
 using PfnStretchBlt      = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, DWORD);
 using PfnCreateCompatibleDC = HDC(WINAPI*)(HDC);
 using PfnDeleteDC        = BOOL(WINAPI*)(HDC);
+using PfnCreateFontIndirectW = HFONT(WINAPI*)(const LOGFONTW*);
+using PfnCreateFontIndirectA = HFONT(WINAPI*)(const LOGFONTA*);
 
 PfnCreateWindowExW  orig_CreateWindowExW = nullptr;
 PfnCreateWindowExA  orig_CreateWindowExA = nullptr;
@@ -67,6 +69,8 @@ PfnBitBlt           orig_BitBlt = nullptr;
 PfnStretchBlt       orig_StretchBlt = nullptr;
 PfnCreateCompatibleDC orig_CreateCompatibleDC = nullptr;
 PfnDeleteDC         orig_DeleteDC = nullptr;
+PfnCreateFontIndirectW orig_CreateFontIndirectW = nullptr;
+PfnCreateFontIndirectA orig_CreateFontIndirectA = nullptr;
 
 static constexpr UINT FR_WM_DPICHANGED = 0x02E0;
 
@@ -82,11 +86,18 @@ LRESULT CALLBACK fr_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         HookGuard guard;
         LRESULT out = 0;
 
-        // 1. Live In-App Tweaker Hotkey (Ctrl+Shift+F12) & Tweaker navigation
+        // 1. Live In-App Tweaker Hotkey (Ctrl+Shift+F12), Live A/B Bypass (Ctrl+Shift+F11) & Tweaker navigation
         if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
             if (wp == VK_F12 && (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000)) {
                 GdiTranslator::instance().toggle_tweaker();
                 InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (wp == VK_F11 && (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000)) {
+                bool bypassed = GdiTranslator::instance().toggle_live_bypass();
+                log_msg(LogLevel::Info, "hooks", "Live A/B Bypass toggled: %s",
+                        bypassed ? "ORIGINAL (bypassed)" : "MODERNIZED");
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_ERASE);
                 return 0;
             }
             if (GdiTranslator::instance().is_tweaker_visible()) {
@@ -97,12 +108,14 @@ LRESULT CALLBACK fr_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         // 2. Custom XP Non-Client Chrome (active on WinXP or --force-xp-chrome)
-        if (ThemeEngine::instance().handle_xp_nc_message(hwnd, msg, wp, lp, g_profile, out)) {
+        if (!GdiTranslator::instance().is_live_bypass() &&
+            ThemeEngine::instance().handle_xp_nc_message(hwnd, msg, wp, lp, g_profile, out)) {
             return out;
         }
 
         // 2. Dark Mode Child Control colors (WM_CTLCOLOR*)
-        if (msg >= WM_CTLCOLORMSGBOX && msg <= WM_CTLCOLORSTATIC) {
+        if (!GdiTranslator::instance().is_live_bypass() &&
+            msg >= WM_CTLCOLORMSGBOX && msg <= WM_CTLCOLORSTATIC) {
             if (ThemeEngine::instance().handle_ctlcolor(msg, reinterpret_cast<HDC>(wp),
                                                         reinterpret_cast<HWND>(lp), g_profile, out)) {
                 return out;
@@ -217,14 +230,16 @@ BOOL WINAPI hook_EndPaint(HWND hwnd, const PAINTSTRUCT* ps) {
 
 DWORD WINAPI hook_GetSysColor(int nIndex) {
     DWORD orig = orig_GetSysColor(nIndex);
-    if (t_hook_depth == 0 && ThemeEngine::instance().should_remap_syscolors(g_profile)) {
+    if (t_hook_depth == 0 && !GdiTranslator::instance().is_live_bypass() &&
+        ThemeEngine::instance().should_remap_syscolors(g_profile)) {
         return ThemeEngine::instance().remap_sys_color(nIndex, orig);
     }
     return orig;
 }
 
 HBRUSH WINAPI hook_GetSysColorBrush(int nIndex) {
-    if (t_hook_depth == 0 && ThemeEngine::instance().should_remap_syscolors(g_profile)) {
+    if (t_hook_depth == 0 && !GdiTranslator::instance().is_live_bypass() &&
+        ThemeEngine::instance().should_remap_syscolors(g_profile)) {
         HookGuard guard;
         if (HBRUSH br = ThemeEngine::instance().get_dark_sys_brush(nIndex)) {
             return br;
@@ -334,6 +349,47 @@ BOOL WINAPI hook_DeleteDC(HDC hdc) {
     return orig_DeleteDC(hdc);
 }
 
+HFONT WINAPI hook_CreateFontIndirectW(const LOGFONTW* lplf) {
+    if (lplf && t_hook_depth == 0 && g_profile.modernize_fonts &&
+        !GdiTranslator::instance().is_live_bypass()) {
+        HookGuard guard;
+        LOGFONTW mod = *lplf;
+        if (GdiTranslator::modernize_logfont(mod)) {
+            return orig_CreateFontIndirectW(&mod);
+        }
+    }
+    return orig_CreateFontIndirectW(lplf);
+}
+
+HFONT WINAPI hook_CreateFontIndirectA(const LOGFONTA* lplf) {
+    if (lplf && t_hook_depth == 0 && g_profile.modernize_fonts &&
+        !GdiTranslator::instance().is_live_bypass()) {
+        HookGuard guard;
+        LOGFONTW wlf = {};
+        wlf.lfHeight = lplf->lfHeight;
+        wlf.lfWidth = lplf->lfWidth;
+        wlf.lfEscapement = lplf->lfEscapement;
+        wlf.lfOrientation = lplf->lfOrientation;
+        wlf.lfWeight = lplf->lfWeight;
+        wlf.lfItalic = lplf->lfItalic;
+        wlf.lfUnderline = lplf->lfUnderline;
+        wlf.lfStrikeOut = lplf->lfStrikeOut;
+        wlf.lfCharSet = lplf->lfCharSet;
+        wlf.lfOutPrecision = lplf->lfOutPrecision;
+        wlf.lfClipPrecision = lplf->lfClipPrecision;
+        wlf.lfQuality = lplf->lfQuality;
+        wlf.lfPitchAndFamily = lplf->lfPitchAndFamily;
+        MultiByteToWideChar(CP_ACP, 0, lplf->lfFaceName, -1, wlf.lfFaceName, LF_FACESIZE);
+        if (GdiTranslator::modernize_logfont(wlf)) {
+            LOGFONTA mod = *lplf;
+            mod.lfQuality = wlf.lfQuality;
+            WideCharToMultiByte(CP_ACP, 0, wlf.lfFaceName, -1, mod.lfFaceName, LF_FACESIZE, nullptr, nullptr);
+            return orig_CreateFontIndirectA(&mod);
+        }
+    }
+    return orig_CreateFontIndirectA(lplf);
+}
+
 template <typename Fn>
 void create_api_hook(LPCWSTR mod_name, LPCSTR proc_name, Fn detour, Fn* orig) {
     MH_CreateHookApi(mod_name, proc_name, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(orig));
@@ -379,16 +435,18 @@ void runtime_install_hooks(const AppProfile& profile) {
             create_api_hook(L"gdi32.dll", "DeleteDC",           &hook_DeleteDC,           &orig_DeleteDC);
         }
     }
+    create_api_hook(L"gdi32.dll", "CreateFontIndirectW", &hook_CreateFontIndirectW, &orig_CreateFontIndirectW);
+    create_api_hook(L"gdi32.dll", "CreateFontIndirectA", &hook_CreateFontIndirectA, &orig_CreateFontIndirectA);
 
     MH_EnableHook(MH_ALL_HOOKS);
     g_hooks_installed = true;
 
     log_msg(LogLevel::Info, "hooks",
-            "Installed Win32/GDI hooks (backend=%s, theme=%s, backdrop=%s, smart_dark=%s, dpi=%s, memdc=%d, fps=%d, xp_chrome=%d)",
+            "Installed Win32/GDI hooks (backend=%s, theme=%s, backdrop=%s, smart_dark=%s, dpi=%s, memdc=%d, fonts=%d, fps=%d, xp_chrome=%d)",
             to_string(g_profile.backend), to_string(g_profile.theme_pack), to_string(g_profile.backdrop),
             to_string(g_profile.smart_dark), to_string(g_profile.dpi_mode),
-            g_profile.memdc_vector_replay ? 1 : 0, g_profile.fps_limit,
-            g_profile.force_xp_chrome ? 1 : 0);
+            g_profile.memdc_vector_replay ? 1 : 0, g_profile.modernize_fonts ? 1 : 0,
+            g_profile.fps_limit, g_profile.force_xp_chrome ? 1 : 0);
 }
 
 namespace {

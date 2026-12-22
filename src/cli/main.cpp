@@ -1,6 +1,7 @@
 #include "fastredirect/common.h"
 #include "fastredirect/config.h"
 #include "fastredirect/console_renderer.h"
+#include "fastredirect/downloader.h"
 #include "fastredirect/injector.h"
 #include "fastredirect/integrations.h"
 #include "fastredirect/json.h"
@@ -11,7 +12,9 @@
 #include "fastredirect/ultrafind.h"
 #include "fastredirect/ultrasearch.h"
 #include "fastredirect/watchdog.h"
+#include "fastredirect/watcher.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -33,12 +36,17 @@ void print_usage() {
         "               [--theme win11_dark|mica_light|midnight_oled|solarized_dark|retro_aero|xp_luna_dark]\n"
         "               [--backdrop mica|mica_alt|acrylic|dark_solid|none]\n"
         "               [--smart-dark off|chrome_only|syscolor_only|syscolor_and_shader]\n"
-        "               [--fps N] [--force-xp-chrome] [--hud] [--wait]\n"
+        "               [--fps N] [--force-xp-chrome] [--modern-fonts] [--auto-install-companion] [--hud] [--wait]\n"
         "  fastredirect attach <pid | app.exe>  (hot-attach to already-running legacy app)\n"
+        "  fastredirect watch [--mode notify|auto-attach|rules-only] [--min-score N] [--dir <path>] [--duration-ms N] [--no-fs]\n"
+        "  fastredirect watch always <app.exe> | ignore <app.exe> | list\n"
         "  fastredirect console <exe> [args...] [--backend ...] [--myterms] [--auto-exit-ms N]\n"
         "  fastredirect wrap <exe> | unwrap <exe>\n"
         "  fastredirect patch <exe> [--no-manifest] [--force-signed] | unpatch <exe>\n"
+        "  fastredirect companions list | install <otvdm|dosbox|dgvoodoo2|everything|myterms|ultraview2|all> | remove <id>\n"
         "  fastredirect ultraview <exe>         (deploy bitness-matched UltraView2 bridge DLLs)\n"
+        "  fastredirect dgvoodoo <exe> | undgvoodoo <exe>  (deploy/remove bitness-matched dgVoodoo2 DLLs)\n"
+        "  fastredirect update [--download] [--installer]  (check/download latest GitLab release)\n"
         "  fastredirect shortcut <exe> [out.lnk] (create modernized Desktop shortcut)\n"
         "  fastredirect export-catalog <out.json> [--index FILE]\n"
         "  fastredirect profile export <app.exe> <out.frprofile.json> | import <in.frprofile.json> | presets\n"
@@ -178,6 +186,7 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
     fr::LaunchOptions opts;
     opts.ifeo_mode = ifeo_mode;
     opts.runtime_dir = fr::get_module_dir_w();
+    bool auto_install_comp = false;
 
     for (int i = 2; i < argc; ++i) {
         std::wstring a = argv[i];
@@ -195,6 +204,10 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
             opts.env_fps_limit = _wtoi(argv[++i]);
         } else if (a == L"--force-xp-chrome") {
             opts.env_force_xp_chrome = true;
+        } else if (a == L"--modern-fonts") {
+            opts.env_modernize_fonts = true;
+        } else if (a == L"--auto-install-companion") {
+            auto_install_comp = true;
         } else if (a == L"--hud") {
             opts.env_show_hud = true;
         } else if (a == L"--wait") {
@@ -209,6 +222,17 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
     if (info.valid && (info.kind == fr::BinaryKind::Dos16 || info.kind == fr::BinaryKind::Win16)) {
         auto cfg = fr::GlobalConfig::load_for_current_process(opts.runtime_dir);
         auto dr = fr::launch_legacy_16bit(opts.exe_path, opts.arguments, cfg, opts.runtime_dir);
+        if (!dr.ok && auto_install_comp) {
+            std::string cid = (info.kind == fr::BinaryKind::Dos16) ? "dosbox" : "otvdm";
+            std::printf("Companion missing; downloading %s inline...\n", cid.c_str());
+            std::string imsg;
+            if (fr::CompanionManager::install_companion(cid, cfg, fr::GlobalConfig::default_user_config_path(), nullptr, imsg)) {
+                std::printf("%s\n", imsg.c_str());
+                dr = fr::launch_legacy_16bit(opts.exe_path, opts.arguments, cfg, opts.runtime_dir);
+            } else {
+                std::fprintf(stderr, "%s\n", imsg.c_str());
+            }
+        }
         std::printf("%s\n", dr.message.c_str());
         return dr.ok ? 0 : 1;
     }
@@ -605,6 +629,174 @@ int wmain(int argc, wchar_t** argv) {
         bool ok = fr::Integrations::deploy_ultraview2_bridge(argv[2], rt_dir, cfg, msg);
         std::printf("%s\n", msg.c_str());
         return ok ? 0 : 1;
+    }
+    if (cmd == L"dgvoodoo" && argc >= 3) {
+        std::wstring rt_dir = fr::get_module_dir_w();
+        auto cfg = fr::GlobalConfig::load_for_current_process(rt_dir);
+        std::string msg;
+        bool ok = fr::Integrations::deploy_dgvoodoo2_bridge(argv[2], rt_dir, cfg, msg);
+        std::printf("%s\n", msg.c_str());
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"undgvoodoo" && argc >= 3) {
+        std::string msg;
+        bool ok = fr::Integrations::remove_dgvoodoo2_bridge(argv[2], msg);
+        std::printf("%s\n", msg.c_str());
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"companions") {
+        std::wstring sub = (argc >= 3) ? fr::to_lower_w(argv[2]) : L"list";
+        std::wstring rt_dir = fr::get_module_dir_w();
+        auto cfg = fr::GlobalConfig::load_for_current_process(rt_dir);
+        if (sub == L"list") {
+            auto detected = fr::Integrations::detect_companions(cfg, rt_dir);
+            std::printf("Installable Companions (stored in %s):\n",
+                        fr::wide_to_utf8(fr::CompanionManager::companions_root_dir()).c_str());
+            std::printf("  %-12s %-18s %-8s %s\n", "ID", "NAME", "STATUS", "DESCRIPTION / PATH");
+            std::printf("  ----------------------------------------------------------------------------\n");
+            for (const auto& item : fr::CompanionManager::catalog()) {
+                std::string st = "MISSING";
+                std::string extra = item.description;
+                for (const auto& d : detected) {
+                    if (d.id == item.id && d.available) {
+                        st = d.live_running ? "LIVE" : "READY";
+                        extra = fr::wide_to_utf8(d.path);
+                        break;
+                    }
+                }
+                std::printf("  %-12s %-18s %-8s %s\n", item.id.c_str(), item.name.c_str(), st.c_str(), extra.c_str());
+            }
+            return 0;
+        }
+        if (sub == L"install" && argc >= 4) {
+            std::string target = fr::to_lower_a(fr::wide_to_utf8(argv[3]));
+            std::vector<std::string> ids;
+            if (target == "all") {
+                for (const auto& c : fr::CompanionManager::catalog()) ids.push_back(c.id);
+            } else {
+                ids.push_back(target);
+            }
+            int errs = 0;
+            for (const auto& cid : ids) {
+                std::printf("Installing companion '%s'...\n", cid.c_str());
+                std::string msg;
+                uint64_t last_mb = 0;
+                auto cb = [&](const fr::DownloadProgress& p) {
+                    if (p.stage == "downloading" && p.bytes_done / (1024 * 1024) > last_mb) {
+                        last_mb = p.bytes_done / (1024 * 1024);
+                        if (p.bytes_total > 0) {
+                            std::printf("  downloading %.1f / %.1f MB...\n",
+                                        p.bytes_done / 1048576.0, p.bytes_total / 1048576.0);
+                        } else {
+                            std::printf("  downloading %.1f MB...\n", p.bytes_done / 1048576.0);
+                        }
+                        std::fflush(stdout);
+                    }
+                };
+                if (fr::CompanionManager::install_companion(cid, cfg, fr::GlobalConfig::default_user_config_path(), cb, msg)) {
+                    std::printf("[OK] %s\n", msg.c_str());
+                } else {
+                    std::fprintf(stderr, "[ERR] %s\n", msg.c_str());
+                    ++errs;
+                }
+            }
+            return errs == 0 ? 0 : 1;
+        }
+        if (sub == L"remove" && argc >= 4) {
+            std::string msg;
+            bool ok = fr::CompanionManager::remove_companion(
+                fr::wide_to_utf8(argv[3]), cfg, fr::GlobalConfig::default_user_config_path(), msg);
+            std::printf("%s\n", msg.c_str());
+            return ok ? 0 : 1;
+        }
+    }
+    if (cmd == L"watch") {
+        std::wstring rt_dir = fr::get_module_dir_w();
+        auto cfg = fr::GlobalConfig::load_for_current_process(rt_dir);
+        std::wstring sub = (argc >= 3) ? fr::to_lower_w(argv[2]) : L"";
+        if (sub == L"list") {
+            std::printf("Watch Mode      : %s (min-score=%d)\n", cfg.watch_mode.c_str(), cfg.watch_min_score);
+            std::printf("Always Attach   : %zu rule(s)\n", cfg.watch_always.size());
+            for (const auto& s : cfg.watch_always) std::printf("  + %s\n", s.c_str());
+            std::printf("Ignored Apps    : %zu rule(s)\n", cfg.watch_ignore.size());
+            for (const auto& s : cfg.watch_ignore) std::printf("  - %s\n", s.c_str());
+            return 0;
+        }
+        if ((sub == L"always" || sub == L"ignore") && argc >= 4) {
+            std::string app = fr::to_lower_a(fr::wide_to_utf8(fr::get_filename_w(argv[3])));
+            auto& target_vec = (sub == L"always") ? cfg.watch_always : cfg.watch_ignore;
+            auto& other_vec = (sub == L"always") ? cfg.watch_ignore : cfg.watch_always;
+            other_vec.erase(std::remove(other_vec.begin(), other_vec.end(), app), other_vec.end());
+            if (std::find(target_vec.begin(), target_vec.end(), app) == target_vec.end()) {
+                target_vec.push_back(app);
+            }
+            cfg.save_to_file(fr::GlobalConfig::default_user_config_path());
+            std::printf("Added '%s' to watch_%s rules (%s)\n", app.c_str(),
+                        sub == L"always" ? "always" : "ignore",
+                        fr::wide_to_utf8(fr::GlobalConfig::default_user_config_path()).c_str());
+            return 0;
+        }
+
+        fr::WatchOptions wopts;
+        wopts.mode = fr::parse_watch_mode(cfg.watch_mode);
+        wopts.min_score = cfg.watch_min_score;
+        wopts.runtime_dir = rt_dir;
+        wopts.watch_always = cfg.watch_always;
+        wopts.watch_ignore = cfg.watch_ignore;
+        int duration_ms = 0; // 0 = run until Ctrl+C
+        for (int i = 2; i < argc; ++i) {
+            std::wstring a = argv[i];
+            if (a == L"--mode" && i + 1 < argc) wopts.mode = fr::parse_watch_mode(fr::wide_to_utf8(argv[++i]));
+            else if (a == L"--min-score" && i + 1 < argc) wopts.min_score = _wtoi(argv[++i]);
+            else if (a == L"--dir" && i + 1 < argc) wopts.extra_dirs.push_back(argv[++i]);
+            else if (a == L"--duration-ms" && i + 1 < argc) duration_ms = _wtoi(argv[++i]);
+            else if (a == L"--no-fs") wopts.watch_install_dirs = false;
+            else if (a == L"--no-proc") wopts.watch_processes = false;
+        }
+
+        std::printf("FastRedirect Live Watcher started (mode=%s, min-score=%d, proc=%d, fs=%d)...\n",
+                    fr::to_string(wopts.mode), wopts.min_score,
+                    wopts.watch_processes ? 1 : 0, wopts.watch_install_dirs ? 1 : 0);
+        std::fflush(stdout);
+
+        fr::ProgramWatcher watcher;
+        watcher.start(wopts, [](const fr::WatchEvent& ev) {
+            const char* tag = (ev.kind == fr::WatchEvent::Kind::ProcessLaunched) ? "PROC" : "INSTALL";
+            std::printf("[%s] pid=%lu score=%d bits=%d %s | %s\n",
+                        tag, static_cast<unsigned long>(ev.pid), ev.info.legacy_score, ev.info.bits,
+                        fr::wide_to_utf8(ev.exe_path).c_str(), ev.action_message.c_str());
+            std::fflush(stdout);
+        });
+        if (duration_ms > 0) {
+            Sleep(static_cast<DWORD>(duration_ms));
+        } else {
+            while (watcher.is_running()) Sleep(500);
+        }
+        watcher.stop();
+        return 0;
+    }
+    if (cmd == L"update") {
+        bool do_download = false;
+        bool prefer_installer = false;
+        for (int i = 2; i < argc; ++i) {
+            std::wstring a = argv[i];
+            if (a == L"--download") do_download = true;
+            else if (a == L"--installer") { do_download = true; prefer_installer = true; }
+        }
+        auto res = fr::Updater::check_for_update();
+        std::printf("%s\n", res.message.c_str());
+        if (!res.ok) return 1;
+        if (!res.release_url.empty()) std::printf("  Release URL : %s\n", res.release_url.c_str());
+        if (!res.portable_url.empty()) std::printf("  Portable    : %s\n", res.portable_url.c_str());
+        if (!res.installer_url.empty()) std::printf("  Installer   : %s\n", res.installer_url.c_str());
+        if (do_download) {
+            std::wstring saved;
+            std::string msg;
+            bool ok = fr::Updater::download_update(res, prefer_installer, saved, nullptr, msg);
+            std::printf("%s\n", msg.c_str());
+            return ok ? 0 : 1;
+        }
+        return 0;
     }
     if (cmd == L"shortcut" && argc >= 3) {
         std::wstring out_lnk = (argc >= 4 && std::wstring(argv[3]).rfind(L"--", 0) != 0) ? argv[3] : L"";

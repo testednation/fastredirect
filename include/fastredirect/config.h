@@ -61,6 +61,7 @@ struct AppProfile {
     bool force_xp_chrome = false;
     bool gdi_translation = true;
     bool directwrite_text = true;
+    bool modernize_fonts = false;
     bool memdc_vector_replay = true;
     bool vsync = true;
     bool show_hud = false;
@@ -92,6 +93,13 @@ struct GlobalConfig {
     std::string dgvoodoo_path;
     LogLevel log_level = LogLevel::Info;
     bool allow_shift_bypass = true;
+
+    // Live New-Program Watcher & Auto-Hooker settings
+    bool watch_enabled = false;
+    std::string watch_mode = "notify"; // "notify", "auto_attach", "rules_only"
+    int watch_min_score = 60;
+    std::vector<std::string> watch_always;
+    std::vector<std::string> watch_ignore;
 
     static GlobalConfig load_for_current_process(const std::wstring& runtime_dir = L"");
     static std::wstring default_user_config_path();

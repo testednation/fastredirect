@@ -54,6 +54,32 @@ bool GdiTranslator::toggle_tweaker() {
     return tweaker_visible_;
 }
 
+bool GdiTranslator::toggle_live_bypass() {
+    LockGuard lk(mutex_);
+    live_bypass_ = !live_bypass_;
+    tweaker_status_ = live_bypass_ ? L"A/B Bypass: ORIGINAL" : L"A/B Bypass: MODERNIZED";
+    return live_bypass_;
+}
+
+bool GdiTranslator::modernize_logfont(LOGFONTW& lf) {
+    std::wstring face = to_lower_w(lf.lfFaceName);
+    if (face == L"ms sans serif" || face == L"microsoft sans serif" ||
+        face == L"ms shell dlg" || face == L"ms shell dlg 2" ||
+        face == L"system" || face == L"tahoma" || face == L"helv") {
+        wcsncpy(lf.lfFaceName, L"Segoe UI", LF_FACESIZE - 1);
+        lf.lfFaceName[LF_FACESIZE - 1] = L'\0';
+        lf.lfQuality = CLEARTYPE_QUALITY;
+        return true;
+    }
+    if (face == L"fixedsys" || face == L"terminal" || face == L"courier") {
+        wcsncpy(lf.lfFaceName, L"Consolas", LF_FACESIZE - 1);
+        lf.lfFaceName[LF_FACESIZE - 1] = L'\0';
+        lf.lfQuality = CLEARTYPE_QUALITY;
+        return true;
+    }
+    return false;
+}
+
 bool GdiTranslator::handle_tweaker_key(WPARAM vk, HWND hwnd, AppProfile& shared_profile) {
     bool changed = false;
     bool retheme = false;
@@ -100,6 +126,16 @@ bool GdiTranslator::handle_tweaker_key(WPARAM vk, HWND hwnd, AppProfile& shared_
             shared_profile.memdc_vector_replay = profile_.memdc_vector_replay;
             tweaker_status_ = profile_.memdc_vector_replay ? L"MemDC Vector Replay ON" : L"MemDC Replay OFF";
             changed = true;
+        } else if (vk == '7') {
+            profile_.modernize_fonts = !profile_.modernize_fonts;
+            shared_profile.modernize_fonts = profile_.modernize_fonts;
+            tweaker_status_ = profile_.modernize_fonts ? L"Modern Fonts (Segoe UI) ON" : L"Modern Fonts OFF";
+            changed = true;
+        } else if (vk == '8') {
+            live_bypass_ = !live_bypass_;
+            tweaker_status_ = live_bypass_ ? L"A/B Bypass: ORIGINAL" : L"A/B Bypass: MODERNIZED";
+            changed = true;
+            retheme = true;
         } else if (vk == VK_OEM_4) { // '['
             profile_.smart_dark_strength = std::max(0.0f, profile_.smart_dark_strength - 0.1f);
             shared_profile.smart_dark_strength = profile_.smart_dark_strength;
@@ -139,14 +175,14 @@ bool GdiTranslator::handle_tweaker_key(WPARAM vk, HWND hwnd, AppProfile& shared_
 void GdiTranslator::draw_tweaker_overlay(WindowGpuContext& ctx) {
     if (!tweaker_visible_ || !ctx.backend || ctx.phys_w < 300 || ctx.phys_h < 220) return;
 
-    RECT card = {12, 12, 356, 250};
+    RECT card = {12, 12, 368, 290};
     ctx.backend->draw_rect(card, RGB(18, 20, 28), true, RGB(96, 205, 255), 1.5f, 8.0f, 8.0f);
 
     LOGFONTW lf_title = {};
     lf_title.lfHeight = -14;
     lf_title.lfWeight = FW_BOLD;
     wcscpy(lf_title.lfFaceName, L"Segoe UI");
-    RECT r_title = {24, 20, 344, 42};
+    RECT r_title = {24, 20, 356, 42};
     ctx.backend->draw_text(L"FastRedirect Live Tweaker (Ctrl+Shift+F12)", 42, r_title,
                            RGB(96, 205, 255), lf_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -155,7 +191,7 @@ void GdiTranslator::draw_tweaker_overlay(WindowGpuContext& ctx) {
     lf.lfWeight = FW_NORMAL;
     wcscpy(lf.lfFaceName, L"Consolas");
 
-    wchar_t lines[9][128];
+    wchar_t lines[11][128];
     swprintf(lines[0], 128, L"Backend: %hs (%.2fx, Ops:%llu)", ctx.backend->name(),
              static_cast<double>(ctx.dpi_scale), static_cast<unsigned long long>(ctx.gpu_ops));
     swprintf(lines[1], 128, L"[1] Theme Pack : %hs", to_string(profile_.theme_pack));
@@ -168,12 +204,16 @@ void GdiTranslator::draw_tweaker_overlay(WindowGpuContext& ctx) {
     swprintf(lines[6], 128, L"[6] MemDC Vec  : %ls (Replays: %llu)",
              profile_.memdc_vector_replay ? L"ON" : L"OFF",
              static_cast<unsigned long long>(ctx.memdc_replays));
-    swprintf(lines[7], 128, L"[ / ] Strength | [S] Save | [Esc] Close");
-    swprintf(lines[8], 128, L"%ls", tweaker_status_.empty() ? L"Ready" : tweaker_status_.c_str());
+    swprintf(lines[7], 128, L"[7] Mod Fonts  : %ls (Segoe UI / Consolas)",
+             profile_.modernize_fonts ? L"ON" : L"OFF");
+    swprintf(lines[8], 128, L"[8] A/B Bypass : %ls (Ctrl+Shift+F11)",
+             live_bypass_ ? L"ORIGINAL" : L"MODERNIZED");
+    swprintf(lines[9], 128, L"[ / ] Strength | [S] Save | [Esc] Close");
+    swprintf(lines[10], 128, L"%ls", tweaker_status_.empty() ? L"Ready" : tweaker_status_.c_str());
 
-    for (int i = 0; i < 9; ++i) {
-        RECT r = {24, 48 + i * 21, 344, 68 + i * 21};
-        COLORREF col = (i == 8) ? RGB(108, 203, 95) : (i == 7 ? RGB(160, 175, 195) : RGB(236, 240, 248));
+    for (int i = 0; i < 11; ++i) {
+        RECT r = {24, 48 + i * 21, 356, 68 + i * 21};
+        COLORREF col = (i == 10) ? RGB(108, 203, 95) : (i == 9 ? RGB(160, 175, 195) : RGB(236, 240, 248));
         ctx.backend->draw_text(lines[i], wcslen(lines[i]), r, col, lf, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 }
@@ -298,10 +338,21 @@ void GdiTranslator::on_end_paint(HWND hwnd, const PAINTSTRUCT&) {
         ctx.in_paint = false;
 
         if (ctx.backend) {
-            if (profile_.smart_dark == SmartDarkMode::SysColorAndShader) {
+            if (!live_bypass_ && profile_.smart_dark == SmartDarkMode::SysColorAndShader) {
                 ctx.backend->apply_smart_dark_pass(profile_);
             }
-            if (profile_.show_hud && ctx.phys_w > 220 && ctx.phys_h > 40) {
+            if (live_bypass_ && ctx.phys_w > 220 && ctx.phys_h > 40) {
+                int lw = static_cast<int>(ctx.phys_w / (ctx.dpi_scale > 0.1f ? ctx.dpi_scale : 1.0f));
+                RECT pill = {lw - 230, 6, lw - 6, 28};
+                ctx.backend->draw_rect(pill, RGB(44, 24, 16), true, RGB(245, 158, 11), 1.0f, 5.0f, 5.0f);
+                LOGFONTW lf = {};
+                lf.lfHeight = -11;
+                lf.lfWeight = FW_SEMIBOLD;
+                wcscpy(lf.lfFaceName, L"Segoe UI");
+                const wchar_t* tag = L"A/B ORIGINAL (Ctrl+Shift+F11)";
+                ctx.backend->draw_text(tag, wcslen(tag), pill, RGB(255, 232, 180),
+                                       lf, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else if (profile_.show_hud && ctx.phys_w > 220 && ctx.phys_h > 40) {
                 int lw = static_cast<int>(ctx.phys_w / (ctx.dpi_scale > 0.1f ? ctx.dpi_scale : 1.0f));
                 RECT pill = {lw - 250, 6, lw - 6, 28};
                 ctx.backend->draw_rect(pill, RGB(18, 22, 30), true, RGB(56, 189, 248), 1.0f, 5.0f, 5.0f);
@@ -416,6 +467,8 @@ LOGFONTW GdiTranslator::extract_font_info(HDC hdc) const {
         lf.lfHeight = -14;
         lf.lfWeight = FW_NORMAL;
         wcscpy(lf.lfFaceName, L"Segoe UI");
+    } else if (profile_.modernize_fonts && !live_bypass_) {
+        modernize_logfont(lf);
     }
     return lf;
 }

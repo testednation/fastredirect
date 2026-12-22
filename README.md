@@ -23,8 +23,10 @@
   - **Windows 7 / Vista**: DWM BlurBehind (`DwmEnableBlurBehindWindow`) + dark control theming.
   - **Windows XP SP3 (or `--force-xp-chrome` on any OS)**: Custom rounded dark non-client frame (`WM_NCCALCSIZE` / `WM_NCPAINT` / `WM_NCHITTEST`) with Win11-style caption buttons.
   - **Client-Area Dark Mode**: `GetSysColor` / `GetSysColorBrush` / `WM_CTLCOLOR*` remapping plus an embedded **HLSL Smart-Dark Luminance Shader** (PS 4.0 on D3D11, PS 2.0 on D3D9, with CPU fallback) for apps that hardcode literal `RGB(255,255,255)`.
-- **Live In-App Tweaker (`Ctrl+Shift+F12`), Frame Pacer (`--fps N`) & Crash-Watchdog ("Safe Mode")**:
-  - Press **`Ctrl+Shift+F12`** inside any modernized app to toggle an on-screen GPU overlay to cycle Theme Packs, Smart-Dark mode/strength, HUD, VSync, XP Chrome, or MemDC Vector Replay live and save straight to `fastredirect.json`.
+- **Live In-App Tweaker (`Ctrl+Shift+F12`), Live A/B Bypass (`Ctrl+Shift+F11`), Legacy Font Modernizer, Frame Pacer (`--fps N`) & Crash-Watchdog**:
+  - Press **`Ctrl+Shift+F12`** inside any modernized app to toggle an on-screen GPU overlay to cycle Theme Packs, Smart-Dark mode/strength, HUD, VSync, XP Chrome, MemDC Vector Replay, Modern Fonts (`Segoe UI`/`Consolas`), or Live A/B Bypass and save straight to `fastredirect.json`.
+  - Press **`Ctrl+Shift+F11`** anytime to toggle **Live A/B Bypass** and compare original GDI vs. modernized output in real time without restarting.
+  - Enable **`--modern-fonts`** (`modernize_fonts: true`) to transparently remap legacy bitmap/XP dialog fonts (`MS Sans Serif`, `MS Shell Dlg`, `Tahoma`, `System`, `Fixedsys`) to crisp ClearType `Segoe UI` / `Consolas`.
   - Optional high-precision QPC FPS Limiter (`--fps N`) for uncapped 90s/2000s apps.
   - Automatic **Crash-Watchdog** tracks rapid startup crashes in `%LOCALAPPDATA%\FastRedirect\watchdog.json` and automatically switches repeat-crashing apps into Chrome-only Safe Mode.
 - **Virtual-DPI Layout + Native-DPI GPU Rendering**: Declares Per-Monitor V2 DPI awareness so swapchains and DirectWrite text rasterize at native physical monitor DPI while preserving legacy 96-DPI layouts.
@@ -38,9 +40,13 @@
   - **NTFS USN Journal Live Delta Sync (`FRIDX002`)**: incrementally adds/updates/removes executables in milliseconds (`--sync` and 15-second background tray sync).
   - **Desktop/Start Menu `.lnk` Shortcut Scanner (`--shortcuts`)** and **Duplicate Executable Detector (`--duplicates`)**.
 - **UltraSearch (Everything-Style Instant Query Engine)**: Sub-millisecond structured search across indexed apps supporting multi-term AND, wildcards (`*`, `?`), `-negation`, `|` OR values, `bits:16|32|64`, `kind:dos16|win16|console|legacy|modern`, `framework:vb6|mfc|ddraw|mshtml|webview2`, `score>=70`, `size>100k`, `imports:`, `status:patched|wrapped|signed|clean`, `manifest:nodpi|nocomctl`, `path:`, `--stdout` piping, and 9 built-in presets.
-- **Ecosystem & Deep Windows Shell Integrations**:
-  - **UltraView2 Bridge (`fastredirect ultraview <exe>`)**: detects MSHTML/IE & WebView2 apps and deploys bitness-matched UltraView2 `WebView2Loader.dll` / `UltraViewShell.dll` loaders.
+- **Ecosystem, Inline Companion Downloader, Live Program Watcher & Self-Updater**:
+  - **Inline Companion Downloader (`fastredirect companions list|install <id|all>|remove <id>`)**: Downloads and extracts **`otvdm` (WineVDM)**, **`DOSBox-X`**, **`dgVoodoo2`**, **`Everything`**, **`MyTerms`**, and **`UltraView2`** inline into `%LOCALAPPDATA%\FastRedirect\companions\` with zero static Vista+ imports, auto-wiring paths into `fastredirect.json` (also available as one-click **Install** buttons in Studio's Diagnostics tab and via `--auto-install-companion` on `launch`).
+  - **Live New-Program Watcher & Auto-Hooker (`fastredirect watch`)**: Lightweight background monitor for newly launched processes (`CreateToolhelp32Snapshot` diff) and newly installed executables (`ReadDirectoryChangesW` on `Program Files`, `%LOCALAPPDATA%\Programs`, Desktop) with `notify`, `auto-attach`, and `rules-only` modes, persistent `watch_always`/`watch_ignore` rules, and native Studio Tray balloon alerts.
+  - **One-Click `dgVoodoo2` Deployer (`fastredirect dgvoodoo <exe>` / `undgvoodoo <exe>`)**: Deploys bitness-verified `DDraw.dll`, `D3DImm.dll`, `D3D8.dll`, and a clean watermark-free `dgVoodoo.conf` beside DirectDraw/D3D8 classics with automatic `.frbak` undo.
+  - **UltraView2 Bridge (`fastredirect ultraview <exe>`)**: detects MSHTML/IE & WebView2 apps and deploys bitness-verified UltraView2 `WebView2Loader.dll` / `UltraViewShell.dll` loaders.
   - **MyTerms Integration (`--myterms` / `use_myterms_console`)**: optionally routes legacy Win32 console binaries into MyTerms when installed.
+  - **Self-Updater (`fastredirect update [--download] [--installer]`)**: checks GitLab Releases against `FR_VERSION_STRING` and downloads matching portable/installer packages inline.
   - **StarLauncher & StarDesktop Catalog Export (`fastredirect export-catalog <out.json>`)**: exports structured JSON with direct launch commands and `fastredirect://` URIs.
   - **Cascading Explorer Context Submenu (`fastredirect shell register-menu`)**, **`fastredirect://` Custom URI Protocol (`register-uri`)**, **Modernized Desktop Shortcut Creator (`fastredirect shortcut <exe>`)** inheriting target app icons, and **Shareable `.frprofile.json` Profiles** with built-in Community Classic Presets.
 - **Live Process Hot-Attach (`fastredirect attach`), GPU HUD (`--hud`), Global Hotkey (`Ctrl+Alt+F`), System Tray (`--tray`) & Multi-Select Batch Ops**.
@@ -82,7 +88,7 @@ Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **N
 .\tests\verify_all.ps1
 
 # Build Inno Setup unified installer + Portable ZIP + SHA256SUMS.txt into release/
-.\scripts\package_release.ps1 -Version 2.0.2
+.\scripts\package_release.ps1 -Version 2.1.0
 ```
 
 Staged binaries in `dist/`:
@@ -118,11 +124,25 @@ Staged binaries in `dist/`:
 .\dist\fastredirect.exe ultrasearch "kind:legacy bits:32 score>=70 imports:gdi32 -signed"
 .\dist\fastredirect.exe ultrasearch "framework:mshtml|webview2" --stdout
 
-# Launch with Theme Pack, FPS limiter, Win11 Mica & GPU HUD (press Ctrl+Shift+F12 for Live Tweaker!)
-.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --theme midnight_oled --backdrop mica --fps 60 --hud
+# Launch with Theme Pack, Modern Fonts, FPS limiter, Win11 Mica & GPU HUD (Ctrl+Shift+F12 Tweaker, Ctrl+Shift+F11 A/B Bypass!)
+.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --theme midnight_oled --backdrop mica --modern-fonts --fps 60 --hud
 
-# Companion & Windows Shell Integrations
+# Inline Companion Downloader (otvdm, dosbox, dgvoodoo2, everything, myterms, ultraview2)
+.\dist\fastredirect.exe companions list
+.\dist\fastredirect.exe companions install otvdm
+.\dist\fastredirect.exe companions install dgvoodoo2
+
+# Live New-Program Watcher & Auto-Hooker (process launches + new install folder monitoring)
+.\dist\fastredirect.exe watch --mode notify --min-score 60
+.\dist\fastredirect.exe watch --mode auto-attach --min-score 70
+.\dist\fastredirect.exe watch always oldapp.exe
+.\dist\fastredirect.exe watch ignore noisytool.exe
+
+# Companion, dgVoodoo2, Updater & Windows Shell Integrations
 .\dist\fastredirect.exe ultraview "C:\LegacyApps\OldBrowserApp.exe"
+.\dist\fastredirect.exe dgvoodoo "C:\LegacyGames\ClassicDDraw.exe"
+.\dist\fastredirect.exe undgvoodoo "C:\LegacyGames\ClassicDDraw.exe"
+.\dist\fastredirect.exe update
 .\dist\fastredirect.exe shortcut "C:\LegacyApps\OldApp.exe"
 .\dist\fastredirect.exe export-catalog "starlauncher_catalog.json"
 .\dist\fastredirect.exe shell register-menu
@@ -201,7 +221,15 @@ Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Win
 
 ---
 
-## What's New in v2.0.2
+## What's New in v2.1.0
+
+- **Inline Companion Downloader & Manager**: Added `fastredirect companions list | install <otvdm|dosbox|dgvoodoo2|everything|myterms|ultraview2|all> | remove <id>`, `--auto-install-companion` on 16-bit `launch`, and one-click **Install** buttons in FastRedirect Studio's Diagnostics tab using XP-safe dynamic `winhttp.dll`/`urlmon.dll` downloads and native ZIP extraction into `%LOCALAPPDATA%\FastRedirect\companions\`.
+- **Live New-Program Watcher & Auto-Hooker**: Added `fastredirect watch` (`--mode notify|auto-attach|rules-only`, `watch always/ignore/list`) and Studio Tray background monitoring (`CreateToolhelp32Snapshot` process watcher + `ReadDirectoryChangesW` install-folder watcher with native tray balloon alerts).
+- **One-Click `dgVoodoo2` Bridge Deployer**: Added `fastredirect dgvoodoo <exe>` / `undgvoodoo <exe>` and Studio right-click menu action to deploy bitness-verified `DDraw.dll` / `D3DImm.dll` / `D3D8.dll` + clean watermark-free `dgVoodoo.conf` with `.frbak` undo.
+- **Legacy Font Modernizer & Live A/B Bypass (`Ctrl+Shift+F11`)**: Added `CreateFontIndirectW/A` + DirectWrite font substitution (`MS Sans Serif` / `MS Shell Dlg` / `Tahoma` / `System` → `Segoe UI`, `Fixedsys` / `Terminal` → `Consolas`) via `--modern-fonts` or Live Tweaker `[7]`, plus instant `Ctrl+Shift+F11` Original vs. Modernized A/B comparison toggle (`[8]`).
+- **GitLab Self-Updater**: Added `fastredirect update [--download] [--installer]` and Diagnostics **Check Updates** button with SemVer comparison against GitLab Releases.
+
+### v2.0.2
 
 - **User Config Persistence Fix**: `GlobalConfig::load_for_current_process()` now loads `%LOCALAPPDATA%\FastRedirect\fastredirect.json` (saved by the Live Tweaker `[S]` key and `fastredirect profile import`) while preserving `FR_CONFIG_PATH` and per-app config precedence; FastRedirect Studio also falls back to `%LOCALAPPDATA%\FastRedirect\fastredirect.json` when installed in a read-only directory.
 - **Strict Bitness Matching for UltraView2 Bridge**: `fastredirect ultraview <exe>` now verifies PE architecture (`32-bit` vs `64-bit`) for every candidate DLL before copying so 64-bit `WebView2Loader.dll` is never copied beside 32-bit executables, and recognizes UltraView2 CEF/Runtime installations (`libcef.dll` / `UltraViewRuntime.exe`).

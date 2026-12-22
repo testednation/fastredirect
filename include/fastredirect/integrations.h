@@ -33,12 +33,22 @@ public:
 
     static std::wstring find_ultraview2_dir(const GlobalConfig& cfg, const std::wstring& runtime_dir);
     static std::wstring find_myterms_exe(const GlobalConfig& cfg, const std::wstring& runtime_dir);
+    static std::wstring find_dgvoodoo2_dir(const GlobalConfig& cfg, const std::wstring& runtime_dir);
 
     // Deploy bitness-matched UltraView2 WebView2Loader / UltraViewShell beside a target app
     static bool deploy_ultraview2_bridge(const std::wstring& target_exe,
                                          const std::wstring& runtime_dir,
                                          const GlobalConfig& cfg,
                                          std::string& out_msg);
+
+    // Deploy / remove bitness-matched dgVoodoo2 DirectDraw/D3D8 bridge DLLs + dgVoodoo.conf beside a target app
+    static bool deploy_dgvoodoo2_bridge(const std::wstring& target_exe,
+                                        const std::wstring& runtime_dir,
+                                        const GlobalConfig& cfg,
+                                        std::string& out_msg);
+
+    static bool remove_dgvoodoo2_bridge(const std::wstring& target_exe,
+                                        std::string& out_msg);
 
     // Launch a legacy console executable inside MyTerms if installed
     static bool launch_in_myterms(const std::wstring& target_exe,

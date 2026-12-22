@@ -118,6 +118,7 @@ Json profile_to_json(const AppProfile& p) {
     j["force_xp_chrome"] = p.force_xp_chrome;
     j["gdi_translation"] = p.gdi_translation;
     j["directwrite_text"] = p.directwrite_text;
+    j["modernize_fonts"] = p.modernize_fonts;
     j["memdc_vector_replay"] = p.memdc_vector_replay;
     j["vsync"] = p.vsync;
     j["show_hud"] = p.show_hud;
@@ -147,6 +148,7 @@ void apply_profile_json(const Json& j, AppProfile& p) {
     if (j.has("force_xp_chrome")) p.force_xp_chrome = j.get("force_xp_chrome").as_bool(p.force_xp_chrome);
     if (j.has("gdi_translation")) p.gdi_translation = j.get("gdi_translation").as_bool(p.gdi_translation);
     if (j.has("directwrite_text")) p.directwrite_text = j.get("directwrite_text").as_bool(p.directwrite_text);
+    if (j.has("modernize_fonts")) p.modernize_fonts = j.get("modernize_fonts").as_bool(p.modernize_fonts);
     if (j.has("memdc_vector_replay")) p.memdc_vector_replay = j.get("memdc_vector_replay").as_bool(p.memdc_vector_replay);
     if (j.has("vsync")) p.vsync = j.get("vsync").as_bool(p.vsync);
     if (j.has("show_hud")) p.show_hud = j.get("show_hud").as_bool(p.show_hud);
@@ -191,6 +193,9 @@ void apply_env_overrides(AppProfile& p) {
     if (GetEnvironmentVariableA("FR_HUD", buf, sizeof(buf)) > 0) {
         p.show_hud = (std::string(buf) == "1" || to_lower_a(buf) == "true");
     }
+    if (GetEnvironmentVariableA("FR_MODERNIZE_FONTS", buf, sizeof(buf)) > 0) {
+        p.modernize_fonts = (std::string(buf) == "1" || to_lower_a(buf) == "true");
+    }
 }
 
 } // namespace
@@ -226,6 +231,17 @@ Json GlobalConfig::to_json() const {
     root["ultraview2_path"] = ultraview2_path;
     root["myterms_path"] = myterms_path;
     root["dgvoodoo_path"] = dgvoodoo_path;
+    root["watch_enabled"] = watch_enabled;
+    root["watch_mode"] = watch_mode;
+    root["watch_min_score"] = watch_min_score;
+
+    Json wa = Json::array();
+    for (const auto& e : watch_always) wa.push_back(e);
+    root["watch_always"] = std::move(wa);
+
+    Json wi = Json::array();
+    for (const auto& e : watch_ignore) wi.push_back(e);
+    root["watch_ignore"] = std::move(wi);
 
     Json excl = Json::array();
     for (const auto& e : extra_exclusions) excl.push_back(e);
@@ -251,6 +267,19 @@ GlobalConfig GlobalConfig::from_json(const Json& j) {
     if (j.has("ultraview2_path")) cfg.ultraview2_path = j.get("ultraview2_path").as_string("");
     if (j.has("myterms_path")) cfg.myterms_path = j.get("myterms_path").as_string("");
     if (j.has("dgvoodoo_path")) cfg.dgvoodoo_path = j.get("dgvoodoo_path").as_string("");
+    if (j.has("watch_enabled")) cfg.watch_enabled = j.get("watch_enabled").as_bool(false);
+    if (j.has("watch_mode")) cfg.watch_mode = j.get("watch_mode").as_string("notify");
+    if (j.has("watch_min_score")) cfg.watch_min_score = j.get("watch_min_score").as_int(60);
+    if (j.has("watch_always") && j.get("watch_always").is_array()) {
+        for (const auto& item : j.get("watch_always").as_array()) {
+            if (item.is_string()) cfg.watch_always.push_back(to_lower_a(item.as_string()));
+        }
+    }
+    if (j.has("watch_ignore") && j.get("watch_ignore").is_array()) {
+        for (const auto& item : j.get("watch_ignore").as_array()) {
+            if (item.is_string()) cfg.watch_ignore.push_back(to_lower_a(item.as_string()));
+        }
+    }
     if (j.has("extra_exclusions") && j.get("extra_exclusions").is_array()) {
         for (const auto& item : j.get("extra_exclusions").as_array()) {
             if (item.is_string()) cfg.extra_exclusions.push_back(to_lower_a(item.as_string()));

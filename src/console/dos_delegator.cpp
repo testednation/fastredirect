@@ -1,4 +1,5 @@
 #include "fastredirect/console_renderer.h"
+#include "fastredirect/downloader.h"
 #include "fastredirect/injector.h"
 #include "fastredirect/os_loader.h"
 
@@ -66,15 +67,18 @@ DosDelegateResult launch_legacy_16bit(const std::wstring& exe_path,
     // 64-bit Windows: delegate to DOSBox-X / DOSBox (for DOS16) or otvdm (for Win16)
     // and inject FastRedirect into the emulator host window!
     if (info.kind == BinaryKind::Dos16) {
-        std::wstring dosbox = find_emulator(cfg.dosbox_path, {
+        std::vector<std::wstring> db_cands = {
             L"C:\\DOSBox-X\\dosbox-x.exe",
             L"C:\\Program Files\\DOSBox-X\\dosbox-x.exe",
             L"C:\\Program Files (x86)\\DOSBox-0.74-3\\DOSBox.exe",
             L"C:\\Program Files\\DOSBox\\dosbox.exe",
+            CompanionManager::companion_dir("dosbox") + L"\\dosbox-x.exe",
+            CompanionManager::companion_dir("dosbox") + L"\\mingw-build\\mingw\\dosbox-x.exe",
             runtime_dir + L"\\dosbox-x.exe"
-        });
+        };
+        std::wstring dosbox = find_emulator(cfg.dosbox_path, db_cands);
         if (dosbox.empty()) {
-            res.message = "16-bit DOS (MZ) binary detected on 64-bit Windows. Install DOSBox-X or set \"dosbox_path\" in fastredirect.json.";
+            res.message = "16-bit DOS (MZ) binary detected on 64-bit Windows. Run 'fastredirect companions install dosbox' to download DOSBox-X inline, or set \"dosbox_path\" in fastredirect.json.";
             return res;
         }
         LaunchOptions lopts;
@@ -89,6 +93,8 @@ DosDelegateResult launch_legacy_16bit(const std::wstring& exe_path,
 
     // Win16 (NE) on 64-bit Windows -> otvdm / winevdm
     std::wstring otvdm = find_emulator(cfg.otvdm_path, {
+        CompanionManager::companion_dir("otvdm") + L"\\otvdmw.exe",
+        CompanionManager::companion_dir("otvdm") + L"\\otvdm.exe",
         L"C:\\otvdm\\otvdmw.exe",
         L"C:\\otvdm\\otvdm.exe",
         L"C:\\Program Files\\otvdm\\otvdmw.exe",
@@ -100,7 +106,7 @@ DosDelegateResult launch_legacy_16bit(const std::wstring& exe_path,
         runtime_dir + L"\\otvdmw.exe"
     });
     if (otvdm.empty()) {
-        res.message = "16-bit Win16 (NE) binary detected on 64-bit Windows. Install otvdm (winevdm) or set \"otvdm_path\" in fastredirect.json.";
+        res.message = "16-bit Win16 (NE) binary detected on 64-bit Windows. Run 'fastredirect companions install otvdm' to download otvdm inline, or set \"otvdm_path\" in fastredirect.json.";
         return res;
     }
 
