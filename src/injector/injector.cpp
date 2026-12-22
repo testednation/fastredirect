@@ -1,7 +1,11 @@
 #include "fastredirect/injector.h"
 #include "fastredirect/config.h"
 #include "fastredirect/pe_inspector.h"
+#include "fastredirect/pe_patcher.h"
 #include <tlhelp32.h>
+#include <algorithm>
+#include <cstdio>
+#include <unordered_set>
 
 namespace fr {
 
@@ -19,6 +23,17 @@ bool set_optional_env_vars(const LaunchOptions& opts) {
     if (opts.env_force_xp_chrome) SetEnvironmentVariableA("FR_FORCE_XP_CHROME", "1");
     if (opts.env_show_hud) SetEnvironmentVariableA("FR_HUD", "1");
     if (opts.env_modernize_fonts) SetEnvironmentVariableA("FR_MODERNIZE_FONTS", "1");
+    if (opts.env_resizable_dialogs) SetEnvironmentVariableA("FR_RESIZABLE_DIALOGS", "1");
+    if (opts.env_ui_scale >= 0.5f && opts.env_ui_scale <= 3.0f) {
+        char sbuf[32];
+        std::snprintf(sbuf, sizeof(sbuf), "%.2f", static_cast<double>(opts.env_ui_scale));
+        SetEnvironmentVariableA("FR_UI_SCALE", sbuf);
+    }
+    if (opts.env_font_scale >= 0.5f && opts.env_font_scale <= 2.5f) {
+        char fbuf[32];
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", static_cast<double>(opts.env_font_scale));
+        SetEnvironmentVariableA("FR_FONT_SCALE", fbuf);
+    }
     return true;
 }
 
@@ -431,6 +446,159 @@ std::vector<std::wstring> ifeo_list_registered() {
     }
     RegCloseKey(root);
     return out;
+}
+
+namespace {
+
+std::wstring query_pid_exe_path_safe(DWORD pid) {
+    using PfnQueryFull = BOOL(WINAPI*)(HANDLE, DWORD, LPWSTR, PDWORD);
+    static PfnQueryFull pQuery = []() -> PfnQueryFull {
+        HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+        return reinterpret_cast<PfnQueryFull>(hK32 ? GetProcAddress(hK32, "QueryFullProcessImageNameW") : nullptr);
+    }();
+    if (pQuery) {
+        ScopedHandle hp(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+        if (!hp) hp.reset(OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid));
+        if (hp) {
+            wchar_t buf[MAX_PATH * 2] = {};
+            DWORD len = static_cast<DWORD>(sizeof(buf) / sizeof(wchar_t));
+            if (pQuery(hp.get(), 0, buf, &len) && len > 0) return std::wstring(buf, len);
+        }
+    }
+    ScopedHandle snap(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid));
+    if (snap) {
+        MODULEENTRY32W me = {};
+        me.dwSize = sizeof(me);
+        if (Module32FirstW(snap.get(), &me)) return std::wstring(me.szExePath);
+    }
+    return L"";
+}
+
+struct EnumWinTargetCtx {
+    DWORD self_pid;
+    std::unordered_set<DWORD> seen_pids;
+    std::vector<ActiveWindowTarget>* out;
+};
+
+BOOL CALLBACK enum_hookable_win_cb(HWND hwnd, LPARAM lp) {
+    auto* c = reinterpret_cast<EnumWinTargetCtx*>(lp);
+    if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid <= 4 || pid == c->self_pid || c->seen_pids.count(pid)) return TRUE;
+
+    wchar_t title[256] = {};
+    if (GetWindowTextW(hwnd, title, 256) <= 0) return TRUE;
+
+    std::wstring path = query_pid_exe_path_safe(pid);
+    if (path.empty() || is_process_excluded(path) || is_path_system_protected(path)) return TRUE;
+    std::string fname = to_lower_a(wide_to_utf8(get_filename_w(path)));
+    if (fname.rfind("fastredirect", 0) == 0 || fname.rfind("fr_inject", 0) == 0) return TRUE;
+
+    c->seen_pids.insert(pid);
+    ActiveWindowTarget t;
+    t.hwnd = hwnd;
+    t.pid = pid;
+    t.title = title;
+    t.exe_path = path;
+    c->out->push_back(std::move(t));
+    return TRUE;
+}
+
+} // namespace
+
+std::vector<ActiveWindowTarget> enumerate_hookable_windows() {
+    std::vector<ActiveWindowTarget> out;
+    EnumWinTargetCtx ctx{GetCurrentProcessId(), {}, &out};
+    EnumWindows(&enum_hookable_win_cb, reinterpret_cast<LPARAM>(&ctx));
+    return out;
+}
+
+bool get_foreground_window_target(ActiveWindowTarget& out) {
+    HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindow(fg)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    if (pid <= 4 || pid == GetCurrentProcessId()) return false;
+    std::wstring path = query_pid_exe_path_safe(pid);
+    if (path.empty() || is_process_excluded(path) || is_path_system_protected(path)) return false;
+    wchar_t title[256] = {};
+    GetWindowTextW(fg, title, 256);
+    out.hwnd = fg;
+    out.pid = pid;
+    out.title = title;
+    out.exe_path = path;
+    return true;
+}
+
+bool make_app_permanent(const std::wstring& exe_path,
+                        const std::string& raw_method,
+                        const std::wstring& runtime_dir,
+                        const std::wstring& cli_path,
+                        std::string& out_msg) {
+    if (!file_exists_w(exe_path)) {
+        out_msg = "Executable not found: " + wide_to_utf8(exe_path);
+        return false;
+    }
+    std::string method = to_lower_a(raw_method);
+    if (method.empty()) method = "proxy";
+
+    std::string fname = to_lower_a(wide_to_utf8(get_filename_w(exe_path)));
+    auto cfg = GlobalConfig::load_for_current_process(runtime_dir);
+    if (cfg.apps.find(fname) == cfg.apps.end()) {
+        cfg.apps[fname] = cfg.resolve_for_exe(exe_path);
+    }
+
+    if (method == "watch" || method == "auto_hook") {
+        cfg.watch_enabled = true;
+        if (std::find(cfg.watch_always.begin(), cfg.watch_always.end(), fname) == cfg.watch_always.end()) {
+            cfg.watch_always.push_back(fname);
+        }
+        cfg.save_to_file(GlobalConfig::default_user_config_path());
+        out_msg = "Saved permanent Watch Auto-Hook rule + profile for " + fname;
+        return true;
+    }
+
+    if (method == "patch") {
+        PatchOptions popts;
+        popts.runtime_dir = runtime_dir;
+        auto pr = patch_executable(exe_path, popts);
+        if (pr.ok) {
+            cfg.save_to_file(GlobalConfig::default_user_config_path());
+            out_msg = "Made permanent via Static PE Patch (.fredir + .bak): " + fname;
+            return true;
+        }
+        out_msg = pr.message;
+        return false;
+    }
+
+    if (method == "ifeo") {
+        std::wstring cli = cli_path.empty() ? (runtime_dir + L"\\fastredirect.exe") : cli_path;
+        std::string imsg;
+        if (ifeo_register(exe_path, cli, imsg)) {
+            cfg.save_to_file(GlobalConfig::default_user_config_path());
+            out_msg = "Made permanent via IFEO Auto-Hook: " + imsg;
+            return true;
+        }
+        out_msg = imsg;
+        return false;
+    }
+
+    // Default: non-destructive version.dll proxy (falls back to Watch Auto-Hook if folder is read-only)
+    std::string pmsg;
+    if (deploy_proxy_wrapper(exe_path, runtime_dir, pmsg)) {
+        cfg.save_to_file(GlobalConfig::default_user_config_path());
+        out_msg = "Made permanent via drop-in version.dll proxy + saved profile for " + fname;
+        return true;
+    }
+
+    cfg.watch_enabled = true;
+    if (std::find(cfg.watch_always.begin(), cfg.watch_always.end(), fname) == cfg.watch_always.end()) {
+        cfg.watch_always.push_back(fname);
+    }
+    cfg.save_to_file(GlobalConfig::default_user_config_path());
+    out_msg = "App folder not writable for proxy (" + pmsg + "); saved permanent Watch Auto-Hook rule for " + fname;
+    return true;
 }
 
 } // namespace fr

@@ -237,6 +237,33 @@ $updOut = & "$dist\fastredirect.exe" update | Out-String
 Write-Host $updOut
 Assert-True ($LASTEXITCODE -eq 0 -and $updOut -match "FastRedirect|Update available") "Self-updater queried GitLab Releases cleanly"
 
+Write-Host "`n=== 15. Live E2E: v2.2.0 UI Scale, Font Scale, Resizable Dialogs, Try -> Make Permanent & Taskbar Flyout ===" -ForegroundColor Cyan
+$logScale = Join-Path $tmp "test_ui_scale.log"
+$env:FR_LOG_FILE = $logScale
+& "$dist\fastredirect.exe" launch "$dist\samples\legacy_gdi_app32.exe" --auto-exit-ms=800 --ui-scale 1.35 --font-scale 1.20 --modern-fonts --resizable-dialogs --wait
+Assert-True ($LASTEXITCODE -eq 0) "launch --ui-scale 1.35 --font-scale 1.20 --resizable-dialogs exited cleanly"
+$txtScale = if (Test-Path $logScale) { Get-Content $logScale -Raw } else { "" }
+Assert-True ($txtScale -match "ui_scale=1\.35" -and $txtScale -match "font_scale=1\.20" -and $txtScale -match "resize_dlg=1") "Runtime applied ui_scale=1.35, font_scale=1.20, resize_dlg=1"
+$env:FR_LOG_FILE = ""
+
+$permDir = Join-Path $tmp "perm_test_app"
+New-Item -ItemType Directory -Force -Path $permDir | Out-Null
+$permExe = Join-Path $permDir "legacy_gdi_app32.exe"
+Copy-Item "$dist\samples\legacy_gdi_app32.exe" $permExe -Force
+$tryProc = Start-Process -FilePath $permExe -ArgumentList "--auto-exit-ms=1800" -PassThru
+Start-Sleep -Milliseconds 350
+& "$dist\fastredirect.exe" try $tryProc.Id
+$tryRc = $LASTEXITCODE
+$tryProc.WaitForExit()
+Assert-True ($tryRc -eq 0) "fastredirect try hot-attached on-the-fly to running 32-bit app"
+
+& "$dist\fastredirect.exe" make-permanent $permExe --method proxy
+Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path "$permDir\version.dll")) "make-permanent deployed persistent version.dll proxy"
+& "$dist\fastredirect.exe" unwrap $permExe | Out-Null
+
+$flyProc = Start-Process -FilePath "$dist\fastredirect_ui.exe" -ArgumentList "--flyout --auto-exit-ms=700" -PassThru -Wait
+Assert-True ($flyProc.ExitCode -eq 0) "FastRedirect Studio --flyout taskbar watcher flyout started and exited cleanly"
+
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 Write-Host "`n=== Verification Summary: $fails failure(s) ===" -ForegroundColor $(if ($fails -eq 0) { "Green" } else { "Red" })
 exit $fails

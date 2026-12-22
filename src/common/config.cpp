@@ -119,6 +119,10 @@ Json profile_to_json(const AppProfile& p) {
     j["gdi_translation"] = p.gdi_translation;
     j["directwrite_text"] = p.directwrite_text;
     j["modernize_fonts"] = p.modernize_fonts;
+    j["resizable_dialogs"] = p.resizable_dialogs;
+    j["ui_scale"] = static_cast<double>(p.ui_scale);
+    j["font_scale"] = static_cast<double>(p.font_scale);
+    j["layout_mode"] = p.layout_mode;
     j["memdc_vector_replay"] = p.memdc_vector_replay;
     j["vsync"] = p.vsync;
     j["show_hud"] = p.show_hud;
@@ -149,6 +153,10 @@ void apply_profile_json(const Json& j, AppProfile& p) {
     if (j.has("gdi_translation")) p.gdi_translation = j.get("gdi_translation").as_bool(p.gdi_translation);
     if (j.has("directwrite_text")) p.directwrite_text = j.get("directwrite_text").as_bool(p.directwrite_text);
     if (j.has("modernize_fonts")) p.modernize_fonts = j.get("modernize_fonts").as_bool(p.modernize_fonts);
+    if (j.has("resizable_dialogs")) p.resizable_dialogs = j.get("resizable_dialogs").as_bool(p.resizable_dialogs);
+    if (j.has("ui_scale")) p.ui_scale = static_cast<float>(j.get("ui_scale").as_double(p.ui_scale));
+    if (j.has("font_scale")) p.font_scale = static_cast<float>(j.get("font_scale").as_double(p.font_scale));
+    if (j.has("layout_mode")) p.layout_mode = j.get("layout_mode").as_string(p.layout_mode);
     if (j.has("memdc_vector_replay")) p.memdc_vector_replay = j.get("memdc_vector_replay").as_bool(p.memdc_vector_replay);
     if (j.has("vsync")) p.vsync = j.get("vsync").as_bool(p.vsync);
     if (j.has("show_hud")) p.show_hud = j.get("show_hud").as_bool(p.show_hud);
@@ -195,6 +203,20 @@ void apply_env_overrides(AppProfile& p) {
     }
     if (GetEnvironmentVariableA("FR_MODERNIZE_FONTS", buf, sizeof(buf)) > 0) {
         p.modernize_fonts = (std::string(buf) == "1" || to_lower_a(buf) == "true");
+    }
+    if (GetEnvironmentVariableA("FR_RESIZABLE_DIALOGS", buf, sizeof(buf)) > 0) {
+        p.resizable_dialogs = (std::string(buf) == "1" || to_lower_a(buf) == "true");
+    }
+    if (GetEnvironmentVariableA("FR_UI_SCALE", buf, sizeof(buf)) > 0) {
+        float v = static_cast<float>(std::atof(buf));
+        if (v >= 0.5f && v <= 3.0f) p.ui_scale = v;
+    }
+    if (GetEnvironmentVariableA("FR_FONT_SCALE", buf, sizeof(buf)) > 0) {
+        float v = static_cast<float>(std::atof(buf));
+        if (v >= 0.5f && v <= 2.5f) p.font_scale = v;
+    }
+    if (GetEnvironmentVariableA("FR_LAYOUT_MODE", buf, sizeof(buf)) > 0) {
+        p.layout_mode = to_lower_a(buf);
     }
 }
 

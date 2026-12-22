@@ -36,8 +36,11 @@ void print_usage() {
         "               [--theme win11_dark|mica_light|midnight_oled|solarized_dark|retro_aero|xp_luna_dark]\n"
         "               [--backdrop mica|mica_alt|acrylic|dark_solid|none]\n"
         "               [--smart-dark off|chrome_only|syscolor_only|syscolor_and_shader]\n"
-        "               [--fps N] [--force-xp-chrome] [--modern-fonts] [--auto-install-companion] [--hud] [--wait]\n"
+        "               [--fps N] [--ui-scale N] [--font-scale N] [--resizable-dialogs] [--modern-fonts]\n"
+        "               [--force-xp-chrome] [--auto-install-companion] [--hud] [--wait]\n"
         "  fastredirect attach <pid | app.exe>  (hot-attach to already-running legacy app)\n"
+        "  fastredirect try <pid | app.exe | --active> [--ui-scale N] [--font-scale N] [--modern-fonts] [--resizable-dialogs]\n"
+        "  fastredirect make-permanent <exe> [--method proxy|patch|ifeo|watch]\n"
         "  fastredirect watch [--mode notify|auto-attach|rules-only] [--min-score N] [--dir <path>] [--duration-ms N] [--no-fs]\n"
         "  fastredirect watch always <app.exe> | ignore <app.exe> | list\n"
         "  fastredirect console <exe> [args...] [--backend ...] [--myterms] [--auto-exit-ms N]\n"
@@ -206,6 +209,12 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
             opts.env_force_xp_chrome = true;
         } else if (a == L"--modern-fonts") {
             opts.env_modernize_fonts = true;
+        } else if (a == L"--resizable-dialogs") {
+            opts.env_resizable_dialogs = true;
+        } else if (a == L"--ui-scale" && i + 1 < argc) {
+            opts.env_ui_scale = static_cast<float>(_wtof(argv[++i]));
+        } else if (a == L"--font-scale" && i + 1 < argc) {
+            opts.env_font_scale = static_cast<float>(_wtof(argv[++i]));
         } else if (a == L"--auto-install-companion") {
             auto_install_comp = true;
         } else if (a == L"--hud") {
@@ -557,6 +566,70 @@ int wmain(int argc, wchar_t** argv) {
         }
         std::string msg;
         bool ok = fr::attach_to_running_process(pid, fr::get_module_dir_w(), msg);
+        std::printf("%s\n", msg.c_str());
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"try" && argc >= 3) {
+        std::wstring rt_dir = fr::get_module_dir_w();
+        DWORD pid = 0;
+        std::wstring target_exe;
+        fr::AppProfile try_prof = fr::GlobalConfig::load_for_current_process(rt_dir).defaults;
+        bool any_override = false;
+
+        std::wstring first = argv[2];
+        if (first == L"--active") {
+            fr::ActiveWindowTarget fg;
+            if (!fr::get_foreground_window_target(fg)) {
+                std::fprintf(stderr, "No hookable active foreground window found.\n");
+                return 1;
+            }
+            pid = fg.pid;
+            target_exe = fg.exe_path;
+        } else {
+            pid = static_cast<DWORD>(_wtoi(first.c_str()));
+            if (pid == 0) pid = fr::find_running_pid_by_name(first);
+            if (pid == 0) {
+                std::fprintf(stderr, "No running process found matching '%s'.\n", fr::wide_to_utf8(first).c_str());
+                return 1;
+            }
+            for (const auto& w : fr::enumerate_hookable_windows()) {
+                if (w.pid == pid) { target_exe = w.exe_path; break; }
+            }
+        }
+
+        for (int i = 3; i < argc; ++i) {
+            std::wstring a = argv[i];
+            if (a == L"--ui-scale" && i + 1 < argc) { try_prof.ui_scale = static_cast<float>(_wtof(argv[++i])); any_override = true; }
+            else if (a == L"--font-scale" && i + 1 < argc) { try_prof.font_scale = static_cast<float>(_wtof(argv[++i])); any_override = true; }
+            else if (a == L"--modern-fonts") { try_prof.modernize_fonts = true; any_override = true; }
+            else if (a == L"--resizable-dialogs") { try_prof.resizable_dialogs = true; any_override = true; }
+            else if (a == L"--hud") { try_prof.show_hud = true; any_override = true; }
+            else if (a == L"--theme" && i + 1 < argc) { try_prof.theme_pack = fr::parse_theme_pack(fr::wide_to_utf8(argv[++i])); any_override = true; }
+        }
+        if (any_override && !target_exe.empty()) {
+            auto cfg = fr::GlobalConfig::load_for_current_process(rt_dir);
+            cfg.apps[fr::to_lower_a(fr::wide_to_utf8(fr::get_filename_w(target_exe)))] = try_prof;
+            cfg.save_to_file(fr::GlobalConfig::default_user_config_path());
+        }
+        std::string msg;
+        bool ok = fr::attach_to_running_process(pid, rt_dir, msg);
+        std::printf("%s\n", msg.c_str());
+        if (ok && !target_exe.empty()) {
+            std::printf("Tip: Press Ctrl+Shift+F12 (Tweaker, [P]=Make Permanent) or run:\n  fastredirect make-permanent \"%s\"\n",
+                        fr::wide_to_utf8(target_exe).c_str());
+        }
+        return ok ? 0 : 1;
+    }
+    if (cmd == L"make-permanent" && argc >= 3) {
+        std::wstring target = argv[2];
+        std::string method = "proxy";
+        for (int i = 3; i < argc; ++i) {
+            if (std::wstring(argv[i]) == L"--method" && i + 1 < argc) {
+                method = fr::wide_to_utf8(argv[++i]);
+            }
+        }
+        std::string msg;
+        bool ok = fr::make_app_permanent(target, method, fr::get_module_dir_w(), fr::get_exe_path_w(), msg);
         std::printf("%s\n", msg.c_str());
         return ok ? 0 : 1;
     }

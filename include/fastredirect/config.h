@@ -62,6 +62,10 @@ struct AppProfile {
     bool gdi_translation = true;
     bool directwrite_text = true;
     bool modernize_fonts = false;
+    bool resizable_dialogs = false;
+    float ui_scale = 1.0f;     // Arbitrary whole-UI zoom multiplier (0.5 - 3.0)
+    float font_scale = 1.0f;   // Font height multiplier (0.5 - 2.5)
+    std::string layout_mode = "auto"; // "auto" (anchor/reflow) or "proportional"
     bool memdc_vector_replay = true;
     bool vsync = true;
     bool show_hud = false;

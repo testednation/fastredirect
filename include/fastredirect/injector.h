@@ -21,7 +21,28 @@ struct LaunchOptions {
     bool env_force_xp_chrome = false;
     bool env_show_hud = false;
     bool env_modernize_fonts = false;
+    bool env_resizable_dialogs = false;
+    float env_ui_scale = 0.0f;   // > 0 sets FR_UI_SCALE
+    float env_font_scale = 0.0f; // > 0 sets FR_FONT_SCALE
 };
+
+struct ActiveWindowTarget {
+    HWND hwnd = nullptr;
+    DWORD pid = 0;
+    std::wstring title;
+    std::wstring exe_path;
+};
+
+// Enumerates visible top-level non-system windows (for Taskbar Flyout & on-the-fly hooking)
+std::vector<ActiveWindowTarget> enumerate_hookable_windows();
+bool get_foreground_window_target(ActiveWindowTarget& out);
+
+// Applies a profile + persistence method ("proxy" | "patch" | "ifeo" | "watch") to make a live try permanent
+bool make_app_permanent(const std::wstring& exe_path,
+                        const std::string& method,
+                        const std::wstring& runtime_dir,
+                        const std::wstring& cli_path,
+                        std::string& out_msg);
 
 struct LaunchResult {
     bool ok = false;

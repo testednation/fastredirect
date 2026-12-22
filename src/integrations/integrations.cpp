@@ -613,6 +613,38 @@ const std::vector<CommunityPreset>& Integrations::community_presets() {
         }
         {
             CommunityPreset p;
+            p.id = "lotus123";
+            p.name = "Lotus 1-2-3 (1.35x UI Zoom + Resizable Dialogs)";
+            p.exe_pattern = "123w.exe";
+            p.description = "Crisp GPU zoom + mouse remap for spreadsheet grid, Segoe UI fonts & resizable dialogs";
+            p.profile.theme_pack = ThemePack::Win11Dark;
+            p.profile.smart_dark = SmartDarkMode::SysColorOnly;
+            p.profile.dpi_mode = DpiMode::VirtualDpiGpu;
+            p.profile.ui_scale = 1.35f;
+            p.profile.font_scale = 1.15f;
+            p.profile.modernize_fonts = true;
+            p.profile.resizable_dialogs = true;
+            p.profile.memdc_vector_replay = true;
+            v.push_back(std::move(p));
+        }
+        {
+            CommunityPreset p;
+            p.id = "lotus_suite";
+            p.name = "Lotus Organizer / Approach / Word Pro (1.25x UI)";
+            p.exe_pattern = "org*.exe / approach.exe / wordpro.exe";
+            p.description = "Modernized Segoe UI fonts, 1.25x UI zoom, Smart-Dark & resizable fixed dialogs";
+            p.profile.theme_pack = ThemePack::Win11Dark;
+            p.profile.smart_dark = SmartDarkMode::SysColorAndShader;
+            p.profile.dpi_mode = DpiMode::VirtualDpiGpu;
+            p.profile.ui_scale = 1.25f;
+            p.profile.font_scale = 1.20f;
+            p.profile.modernize_fonts = true;
+            p.profile.resizable_dialogs = true;
+            p.profile.memdc_vector_replay = true;
+            v.push_back(std::move(p));
+        }
+        {
+            CommunityPreset p;
             p.id = "retro_aero";
             p.name = "Retro Aero Glass + Acrylic";
             p.exe_pattern = "*";

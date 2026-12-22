@@ -1,5 +1,6 @@
 #include "fastredirect/gdi_translator.h"
 #include "fastredirect/dpi_mapper.h"
+#include "fastredirect/layout_engine.h"
 #include "fastredirect/theme_engine.h"
 #include "fastredirect/watchdog.h"
 #include <algorithm>
@@ -136,6 +137,53 @@ bool GdiTranslator::handle_tweaker_key(WPARAM vk, HWND hwnd, AppProfile& shared_
             tweaker_status_ = live_bypass_ ? L"A/B Bypass: ORIGINAL" : L"A/B Bypass: MODERNIZED";
             changed = true;
             retheme = true;
+        } else if (vk == '9') {
+            static const float kScales[] = {1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+            int next_i = 0;
+            for (int k = 0; k < 5; ++k) {
+                if (profile_.ui_scale < kScales[k] - 0.05f) { next_i = k; break; }
+            }
+            profile_.ui_scale = kScales[next_i];
+            shared_profile.ui_scale = profile_.ui_scale;
+            wchar_t sb[64];
+            swprintf(sb, 64, L"UI Scale -> %.2fx", static_cast<double>(profile_.ui_scale));
+            tweaker_status_ = sb;
+            changed = true;
+        } else if (vk == '0') {
+            static const float kFScales[] = {1.0f, 1.15f, 1.30f, 1.50f};
+            int next_i = 0;
+            for (int k = 0; k < 4; ++k) {
+                if (profile_.font_scale < kFScales[k] - 0.04f) { next_i = k; break; }
+            }
+            profile_.font_scale = kFScales[next_i];
+            shared_profile.font_scale = profile_.font_scale;
+            wchar_t fb[64];
+            swprintf(fb, 64, L"Font Scale -> %.2fx", static_cast<double>(profile_.font_scale));
+            tweaker_status_ = fb;
+            changed = true;
+        } else if (vk == 'R') {
+            profile_.resizable_dialogs = !profile_.resizable_dialogs;
+            shared_profile.resizable_dialogs = profile_.resizable_dialogs;
+            if (hwnd && profile_.resizable_dialogs) {
+                LayoutEngine::instance().attach_window(hwnd, shared_profile);
+            }
+            tweaker_status_ = profile_.resizable_dialogs ? L"Resizable Dialogs ON" : L"Resizable Dialogs OFF";
+            changed = true;
+        } else if (vk == 'P') {
+            // Make Permanent directly from inside the live app!
+            std::wstring exe = get_exe_path_w();
+            std::string key = to_lower_a(wide_to_utf8(get_filename_w(exe)));
+            auto cfg = GlobalConfig::load_for_current_process(get_module_dir_w());
+            cfg.apps[key] = profile_;
+            cfg.watch_enabled = true;
+            if (std::find(cfg.watch_always.begin(), cfg.watch_always.end(), key) == cfg.watch_always.end()) {
+                cfg.watch_always.push_back(key);
+            }
+            bool saved = cfg.save_to_file(GlobalConfig::default_user_config_path());
+            // Also try dropping local fastredirect.json beside the EXE if writable
+            cfg.save_to_file(get_directory_w(exe) + L"\\fastredirect.json");
+            tweaker_status_ = saved ? L"PERMANENT! Profile + Auto-Hook saved" : L"Failed to save permanent rule";
+            changed = true;
         } else if (vk == VK_OEM_4) { // '['
             profile_.smart_dark_strength = std::max(0.0f, profile_.smart_dark_strength - 0.1f);
             shared_profile.smart_dark_strength = profile_.smart_dark_strength;
@@ -175,14 +223,14 @@ bool GdiTranslator::handle_tweaker_key(WPARAM vk, HWND hwnd, AppProfile& shared_
 void GdiTranslator::draw_tweaker_overlay(WindowGpuContext& ctx) {
     if (!tweaker_visible_ || !ctx.backend || ctx.phys_w < 300 || ctx.phys_h < 220) return;
 
-    RECT card = {12, 12, 368, 290};
+    RECT card = {12, 12, 384, 336};
     ctx.backend->draw_rect(card, RGB(18, 20, 28), true, RGB(96, 205, 255), 1.5f, 8.0f, 8.0f);
 
     LOGFONTW lf_title = {};
     lf_title.lfHeight = -14;
     lf_title.lfWeight = FW_BOLD;
     wcscpy(lf_title.lfFaceName, L"Segoe UI");
-    RECT r_title = {24, 20, 356, 42};
+    RECT r_title = {24, 20, 372, 42};
     ctx.backend->draw_text(L"FastRedirect Live Tweaker (Ctrl+Shift+F12)", 42, r_title,
                            RGB(96, 205, 255), lf_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -191,7 +239,7 @@ void GdiTranslator::draw_tweaker_overlay(WindowGpuContext& ctx) {
     lf.lfWeight = FW_NORMAL;
     wcscpy(lf.lfFaceName, L"Consolas");
 
-    wchar_t lines[11][128];
+    wchar_t lines[13][128];
     swprintf(lines[0], 128, L"Backend: %hs (%.2fx, Ops:%llu)", ctx.backend->name(),
              static_cast<double>(ctx.dpi_scale), static_cast<unsigned long long>(ctx.gpu_ops));
     swprintf(lines[1], 128, L"[1] Theme Pack : %hs", to_string(profile_.theme_pack));
@@ -204,16 +252,21 @@ void GdiTranslator::draw_tweaker_overlay(WindowGpuContext& ctx) {
     swprintf(lines[6], 128, L"[6] MemDC Vec  : %ls (Replays: %llu)",
              profile_.memdc_vector_replay ? L"ON" : L"OFF",
              static_cast<unsigned long long>(ctx.memdc_replays));
-    swprintf(lines[7], 128, L"[7] Mod Fonts  : %ls (Segoe UI / Consolas)",
-             profile_.modernize_fonts ? L"ON" : L"OFF");
+    swprintf(lines[7], 128, L"[7] Mod Fonts  : %ls | [0] Font: %.2fx",
+             profile_.modernize_fonts ? L"ON" : L"OFF", static_cast<double>(profile_.font_scale));
     swprintf(lines[8], 128, L"[8] A/B Bypass : %ls (Ctrl+Shift+F11)",
              live_bypass_ ? L"ORIGINAL" : L"MODERNIZED");
-    swprintf(lines[9], 128, L"[ / ] Strength | [S] Save | [Esc] Close");
-    swprintf(lines[10], 128, L"%ls", tweaker_status_.empty() ? L"Ready" : tweaker_status_.c_str());
+    swprintf(lines[9], 128, L"[9] UI Scale   : %.2fx | [R] Resize Dlg: %ls",
+             static_cast<double>(profile_.ui_scale), profile_.resizable_dialogs ? L"ON" : L"OFF");
+    swprintf(lines[10], 128, L"[P] Make Permanent (Save + Always Auto-Hook)");
+    swprintf(lines[11], 128, L"[ / ] Strength | [S] Save | [Esc] Close");
+    swprintf(lines[12], 128, L"%ls", tweaker_status_.empty() ? L"Ready" : tweaker_status_.c_str());
 
-    for (int i = 0; i < 11; ++i) {
-        RECT r = {24, 48 + i * 21, 356, 68 + i * 21};
-        COLORREF col = (i == 10) ? RGB(108, 203, 95) : (i == 9 ? RGB(160, 175, 195) : RGB(236, 240, 248));
+    for (int i = 0; i < 13; ++i) {
+        RECT r = {24, 48 + i * 21, 372, 68 + i * 21};
+        COLORREF col = (i == 12) ? RGB(108, 203, 95)
+                     : (i == 10) ? RGB(96, 205, 255)
+                     : (i == 11 ? RGB(160, 175, 195) : RGB(236, 240, 248));
         ctx.backend->draw_text(lines[i], wcslen(lines[i]), r, col, lf, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 }
@@ -287,7 +340,8 @@ bool GdiTranslator::on_begin_paint(HWND hwnd, HDC hdc, const PAINTSTRUCT&) {
     uint32_t ph = static_cast<uint32_t>(std::max<LONG>(1, rc.bottom - rc.top));
 
     auto dpi_state = DpiMapper::instance().get_window_dpi(hwnd, profile_);
-    float scale = dpi_state.virtual_dpi_active ? dpi_state.scale : 1.0f;
+    float scale = (dpi_state.virtual_dpi_active ? dpi_state.scale : 1.0f) *
+                  std::clamp(profile_.ui_scale, 0.5f, 3.0f);
 
     if (!slot->backend) {
         if (slot->backend_failed) return false;
@@ -467,8 +521,11 @@ LOGFONTW GdiTranslator::extract_font_info(HDC hdc) const {
         lf.lfHeight = -14;
         lf.lfWeight = FW_NORMAL;
         wcscpy(lf.lfFaceName, L"Segoe UI");
-    } else if (profile_.modernize_fonts && !live_bypass_) {
-        modernize_logfont(lf);
+    } else if (!live_bypass_) {
+        if (profile_.modernize_fonts) modernize_logfont(lf);
+        if (profile_.font_scale < 0.98f || profile_.font_scale > 1.02f) {
+            LayoutEngine::scale_logfont(lf, profile_.font_scale);
+        }
     }
     return lf;
 }

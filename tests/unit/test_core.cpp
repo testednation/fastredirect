@@ -5,6 +5,7 @@
 #include "fastredirect/injector.h"
 #include "fastredirect/integrations.h"
 #include "fastredirect/json.h"
+#include "fastredirect/layout_engine.h"
 #include "fastredirect/os_loader.h"
 #include "fastredirect/pe_inspector.h"
 #include "fastredirect/pe_patcher.h"
@@ -365,6 +366,39 @@ int main() {
                   "ProgramWatcher detected newly dropped legacy EXE in watched folder");
             DeleteFileW(drop_exe.c_str());
             RemoveDirectoryW(watch_dir.c_str());
+        }
+
+        // 11. v2.2.0: LayoutEngine (ui_scale mouse remap, font_scale, dialog reflow/proportional) & Lotus presets
+        {
+            LPARAM lp = MAKELPARAM(150, 300);
+            CHECK(fr::LayoutEngine::remap_mouse_lparam(WM_LBUTTONDOWN, lp, 1.5f) &&
+                  LOWORD(lp) == 100 && HIWORD(lp) == 200,
+                  "LayoutEngine remapped mouse coordinates by 1 / ui_scale");
+
+            LOGFONTW lf = {};
+            lf.lfHeight = -12;
+            CHECK(fr::LayoutEngine::scale_logfont(lf, 1.25f) && lf.lfHeight == -15,
+                  "LayoutEngine scaled LOGFONTW height cleanly by font_scale");
+
+            fr::ChildControlSnapshot ok_btn;
+            ok_btn.orig_rc = {300, 260, 380, 286};
+            ok_btn.pin_right = true;
+            ok_btn.pin_bottom = true;
+            RECT r_anchor = fr::LayoutEngine::compute_child_rect(ok_btn, 400, 300, 600, 450, false);
+            CHECK(r_anchor.left == 500 && r_anchor.top == 410 && r_anchor.right == 580 && r_anchor.bottom == 436,
+                  "LayoutEngine anchored bottom-right dialog button on resize");
+
+            RECT r_prop = fr::LayoutEngine::compute_child_rect(ok_btn, 400, 300, 600, 450, true);
+            CHECK(r_prop.left == 450 && r_prop.top == 390 && r_prop.right == 570 && r_prop.bottom == 429,
+                  "LayoutEngine scaled child control proportionally");
+
+            bool has_lotus = false;
+            for (const auto& pr : fr::Integrations::community_presets()) {
+                if (pr.id == "lotus123" && pr.profile.ui_scale > 1.2f && pr.profile.resizable_dialogs) {
+                    has_lotus = true;
+                }
+            }
+            CHECK(has_lotus, "Lotus 1-2-3 community preset present with ui_scale + resizable_dialogs");
         }
     }
 

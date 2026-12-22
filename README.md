@@ -23,6 +23,12 @@
   - **Windows 7 / Vista**: DWM BlurBehind (`DwmEnableBlurBehindWindow`) + dark control theming.
   - **Windows XP SP3 (or `--force-xp-chrome` on any OS)**: Custom rounded dark non-client frame (`WM_NCCALCSIZE` / `WM_NCPAINT` / `WM_NCHITTEST`) with Win11-style caption buttons.
   - **Client-Area Dark Mode**: `GetSysColor` / `GetSysColorBrush` / `WM_CTLCOLOR*` remapping plus an embedded **HLSL Smart-Dark Luminance Shader** (PS 4.0 on D3D11, PS 2.0 on D3D9, with CPU fallback) for apps that hardcode literal `RGB(255,255,255)`.
+- **Lotus-Style UI & Font Resizer (`--ui-scale`, `--font-scale`, `--resizable-dialogs`)**:
+  - **Arbitrary GPU UI Zoom (`--ui-scale 1.25..2.0`) + Mouse Coordinate Remapping**: Scales tiny fixed-layout Win16/Win32 apps (such as Lotus 1-2-3, Organizer, Approach, Word Pro, VB6, Delphi) crisply via DirectWrite/GPU while remapping mouse coordinates by `1 / ui_scale` so spreadsheet cells and custom toolbars hit-test accurately.
+  - **Resizable Fixed Dialogs & Control Reflow (`--resizable-dialogs`)**: Upgrades non-resizable dialogs (`#32770` / fixed frames) with `WS_THICKFRAME | WS_MAXIMIZEBOX`, anchors bottom-right OK/Cancel buttons, stretches lists/edits, and scales control fonts (`--font-scale`) cleanly on resize.
+  - Built-in **Lotus 1-2-3** (`lotus123`) and **Lotus Organizer/Approach/Word Pro** (`lotus_suite`) Community Presets.
+- **Taskbar Watcher Flyout (`--flyout` / `Ctrl+Alt+W`) & On-The-Fly Window Hook (`Ctrl+Alt+H` → "Make Permanent")**:
+  - Optional dark Fluent **Taskbar Flyout** (left-click tray icon, `Ctrl+Alt+W`, or `fastredirect_ui.exe --flyout`) lists open windows with legacy scores, lets you pick `UI Scale`, `Modern Fonts`, and `Resize Dialogs`, click **Try Live Hook** on the fly (or press **`Ctrl+Alt+H`** on any active window), and once confirmed working, click **Make Permanent** (Proxy `version.dll`, Static PE Patch `.fredir`, or Always Auto-Hook) — or press **`[P]`** directly inside the `Ctrl+Shift+F12` Live Tweaker!
 - **Live In-App Tweaker (`Ctrl+Shift+F12`), Live A/B Bypass (`Ctrl+Shift+F11`), Legacy Font Modernizer, Frame Pacer (`--fps N`) & Crash-Watchdog**:
   - Press **`Ctrl+Shift+F12`** inside any modernized app to toggle an on-screen GPU overlay to cycle Theme Packs, Smart-Dark mode/strength, HUD, VSync, XP Chrome, MemDC Vector Replay, Modern Fonts (`Segoe UI`/`Consolas`), or Live A/B Bypass and save straight to `fastredirect.json`.
   - Press **`Ctrl+Shift+F11`** anytime to toggle **Live A/B Bypass** and compare original GDI vs. modernized output in real time without restarting.
@@ -88,7 +94,7 @@ Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **N
 .\tests\verify_all.ps1
 
 # Build Inno Setup unified installer + Portable ZIP + SHA256SUMS.txt into release/
-.\scripts\package_release.ps1 -Version 2.1.0
+.\scripts\package_release.ps1 -Version 2.2.0
 ```
 
 Staged binaries in `dist/`:
@@ -124,8 +130,15 @@ Staged binaries in `dist/`:
 .\dist\fastredirect.exe ultrasearch "kind:legacy bits:32 score>=70 imports:gdi32 -signed"
 .\dist\fastredirect.exe ultrasearch "framework:mshtml|webview2" --stdout
 
-# Launch with Theme Pack, Modern Fonts, FPS limiter, Win11 Mica & GPU HUD (Ctrl+Shift+F12 Tweaker, Ctrl+Shift+F11 A/B Bypass!)
-.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --theme midnight_oled --backdrop mica --modern-fonts --fps 60 --hud
+# Launch with Lotus-style UI Zoom, Font Scale, Resizable Dialogs, Modern Fonts & HUD
+.\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --ui-scale 1.35 --font-scale 1.20 --modern-fonts --resizable-dialogs --hud
+
+# Try FastRedirect on-the-fly on an active or running window, then lock it in permanently!
+.\dist\fastredirect.exe try --active --ui-scale 1.35 --modern-fonts --resizable-dialogs
+.\dist\fastredirect.exe make-permanent "C:\Lotus\123\123w.exe" --method proxy
+
+# Open the compact Taskbar Watcher Flyout directly above the system tray (or press Ctrl+Alt+W / Ctrl+Alt+H)
+.\dist\fastredirect_ui.exe --flyout
 
 # Inline Companion Downloader (otvdm, dosbox, dgvoodoo2, everything, myterms, ultraview2)
 .\dist\fastredirect.exe companions list
@@ -221,7 +234,13 @@ Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Win
 
 ---
 
-## What's New in v2.1.0
+## What's New in v2.2.0
+
+- **Lotus-Style UI & Font Resizer (`LayoutEngine`)**: Added `--ui-scale` (arbitrary GPU zoom + automatic client mouse-coordinate remapping for custom canvases like Lotus 1-2-3 grids), `--font-scale` (`CreateFontIndirectW/A` + DirectWrite height multiplier), `--resizable-dialogs` (adds `WS_THICKFRAME | WS_MAXIMIZEBOX` to fixed dialogs with smart bottom-right button anchoring, listbox/edit stretching, and proportional control/font scaling), live Tweaker controls (`[9]` UI Scale, `[0]` Font Scale, `[R]` Resizable Dialogs), and built-in `lotus123` & `lotus_suite` Community Presets.
+- **Taskbar Watcher Flyout (`--flyout` / `Ctrl+Alt+W`) & Active-Window Live Hook (`Ctrl+Alt+H`)**: Added an optional dark Fluent taskbar flyout popup in FastRedirect Studio listing live open windows with legacy scores, quick `UI Scale` / `Modern Fonts` / `Resize Dialogs` toggles, one-click **Try Live Hook**, and **Make Permanent** (`Proxy`, `PE Patch`, `Always Auto-Hook`, `Undo/Revert`).
+- **Try-Then-Make-Permanent CLI & Tweaker**: Added `fastredirect try <pid|app.exe|--active>`, `fastredirect make-permanent <exe> [--method proxy|patch|ifeo|watch]`, and **`[P]` Make Permanent** inside the `Ctrl+Shift+F12` Live Tweaker.
+
+### v2.1.0
 
 - **Inline Companion Downloader & Manager**: Added `fastredirect companions list | install <otvdm|dosbox|dgvoodoo2|everything|myterms|ultraview2|all> | remove <id>`, `--auto-install-companion` on 16-bit `launch`, and one-click **Install** buttons in FastRedirect Studio's Diagnostics tab using XP-safe dynamic `winhttp.dll`/`urlmon.dll` downloads and native ZIP extraction into `%LOCALAPPDATA%\FastRedirect\companions\`.
 - **Live New-Program Watcher & Auto-Hooker**: Added `fastredirect watch` (`--mode notify|auto-attach|rules-only`, `watch always/ignore/list`) and Studio Tray background monitoring (`CreateToolhelp32Snapshot` process watcher + `ReadDirectoryChangesW` install-folder watcher with native tray balloon alerts).

@@ -5,6 +5,7 @@
 #include "fastredirect/config.h"
 #include "fastredirect/dpi_mapper.h"
 #include "fastredirect/gdi_translator.h"
+#include "fastredirect/layout_engine.h"
 #include "fastredirect/os_loader.h"
 #include "fastredirect/theme_engine.h"
 #include <MinHook.h>
@@ -130,25 +131,36 @@ LRESULT CALLBACK fr_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RECT cr = {};
             GetClientRect(hwnd, &cr);
             auto st = DpiMapper::instance().get_window_dpi(hwnd, g_profile);
+            float eff_scale = (st.virtual_dpi_active ? st.scale : 1.0f) * g_profile.ui_scale;
             GdiTranslator::instance().on_window_resized(
                 hwnd, static_cast<uint32_t>(cr.right - cr.left),
                 static_cast<uint32_t>(cr.bottom - cr.top),
-                st.virtual_dpi_active ? st.scale : 1.0f);
+                eff_scale);
             InvalidateRect(hwnd, nullptr, TRUE);
             return 0;
         }
 
-        // 4. Resize GPU Swapchain on WM_SIZE
+        // 4. Resize GPU Swapchain & Reflow Dialog/Child Controls on WM_SIZE
         if (msg == WM_SIZE && wp != SIZE_MINIMIZED) {
             uint32_t pw = LOWORD(lp);
             uint32_t ph = HIWORD(lp);
             auto st = DpiMapper::instance().get_window_dpi(hwnd, g_profile);
-            GdiTranslator::instance().on_window_resized(hwnd, pw, ph, st.virtual_dpi_active ? st.scale : 1.0f);
+            float eff_scale = (st.virtual_dpi_active ? st.scale : 1.0f) * g_profile.ui_scale;
+            GdiTranslator::instance().on_window_resized(hwnd, pw, ph, eff_scale);
+            if (!GdiTranslator::instance().is_live_bypass()) {
+                LayoutEngine::instance().on_size(hwnd, static_cast<int>(pw), static_cast<int>(ph), g_profile);
+            }
+        }
+
+        // 4b. Remap Mouse Coordinates when ui_scale != 1.0 (for custom canvases like Lotus 1-2-3 grids)
+        if (!GdiTranslator::instance().is_live_bypass()) {
+            LayoutEngine::remap_mouse_lparam(msg, lp, g_profile.ui_scale);
         }
 
         // 5. Cleanup on WM_NCDESTROY
         if (msg == WM_NCDESTROY) {
             GdiTranslator::instance().on_window_destroyed(hwnd);
+            LayoutEngine::instance().remove_window(hwnd);
             DpiMapper::instance().remove_window(hwnd);
             LockGuard lk(g_sub_mutex);
             g_orig_wndprocs.erase(hwnd);
@@ -170,6 +182,7 @@ void attach_window(HWND hwnd) {
         // Ensure child controls are never erased by parent GPU visual
         SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_CLIPCHILDREN);
         GdiTranslator::instance().on_window_created(hwnd);
+        LayoutEngine::instance().attach_window(hwnd, g_profile);
 
         LockGuard lk(g_sub_mutex);
         if (g_orig_wndprocs.find(hwnd) == g_orig_wndprocs.end()) {
@@ -350,41 +363,53 @@ BOOL WINAPI hook_DeleteDC(HDC hdc) {
 }
 
 HFONT WINAPI hook_CreateFontIndirectW(const LOGFONTW* lplf) {
-    if (lplf && t_hook_depth == 0 && g_profile.modernize_fonts &&
-        !GdiTranslator::instance().is_live_bypass()) {
-        HookGuard guard;
-        LOGFONTW mod = *lplf;
-        if (GdiTranslator::modernize_logfont(mod)) {
-            return orig_CreateFontIndirectW(&mod);
+    if (lplf && t_hook_depth == 0 && !GdiTranslator::instance().is_live_bypass()) {
+        bool want_mod = g_profile.modernize_fonts;
+        bool want_scale = (g_profile.font_scale < 0.98f || g_profile.font_scale > 1.02f);
+        if (want_mod || want_scale) {
+            HookGuard guard;
+            LOGFONTW mod = *lplf;
+            bool changed = false;
+            if (want_mod) changed |= GdiTranslator::modernize_logfont(mod);
+            if (want_scale) changed |= LayoutEngine::scale_logfont(mod, g_profile.font_scale);
+            if (changed) return orig_CreateFontIndirectW(&mod);
         }
     }
     return orig_CreateFontIndirectW(lplf);
 }
 
 HFONT WINAPI hook_CreateFontIndirectA(const LOGFONTA* lplf) {
-    if (lplf && t_hook_depth == 0 && g_profile.modernize_fonts &&
-        !GdiTranslator::instance().is_live_bypass()) {
-        HookGuard guard;
-        LOGFONTW wlf = {};
-        wlf.lfHeight = lplf->lfHeight;
-        wlf.lfWidth = lplf->lfWidth;
-        wlf.lfEscapement = lplf->lfEscapement;
-        wlf.lfOrientation = lplf->lfOrientation;
-        wlf.lfWeight = lplf->lfWeight;
-        wlf.lfItalic = lplf->lfItalic;
-        wlf.lfUnderline = lplf->lfUnderline;
-        wlf.lfStrikeOut = lplf->lfStrikeOut;
-        wlf.lfCharSet = lplf->lfCharSet;
-        wlf.lfOutPrecision = lplf->lfOutPrecision;
-        wlf.lfClipPrecision = lplf->lfClipPrecision;
-        wlf.lfQuality = lplf->lfQuality;
-        wlf.lfPitchAndFamily = lplf->lfPitchAndFamily;
-        MultiByteToWideChar(CP_ACP, 0, lplf->lfFaceName, -1, wlf.lfFaceName, LF_FACESIZE);
-        if (GdiTranslator::modernize_logfont(wlf)) {
-            LOGFONTA mod = *lplf;
-            mod.lfQuality = wlf.lfQuality;
-            WideCharToMultiByte(CP_ACP, 0, wlf.lfFaceName, -1, mod.lfFaceName, LF_FACESIZE, nullptr, nullptr);
-            return orig_CreateFontIndirectA(&mod);
+    if (lplf && t_hook_depth == 0 && !GdiTranslator::instance().is_live_bypass()) {
+        bool want_mod = g_profile.modernize_fonts;
+        bool want_scale = (g_profile.font_scale < 0.98f || g_profile.font_scale > 1.02f);
+        if (want_mod || want_scale) {
+            HookGuard guard;
+            LOGFONTW wlf = {};
+            wlf.lfHeight = lplf->lfHeight;
+            wlf.lfWidth = lplf->lfWidth;
+            wlf.lfEscapement = lplf->lfEscapement;
+            wlf.lfOrientation = lplf->lfOrientation;
+            wlf.lfWeight = lplf->lfWeight;
+            wlf.lfItalic = lplf->lfItalic;
+            wlf.lfUnderline = lplf->lfUnderline;
+            wlf.lfStrikeOut = lplf->lfStrikeOut;
+            wlf.lfCharSet = lplf->lfCharSet;
+            wlf.lfOutPrecision = lplf->lfOutPrecision;
+            wlf.lfClipPrecision = lplf->lfClipPrecision;
+            wlf.lfQuality = lplf->lfQuality;
+            wlf.lfPitchAndFamily = lplf->lfPitchAndFamily;
+            MultiByteToWideChar(CP_ACP, 0, lplf->lfFaceName, -1, wlf.lfFaceName, LF_FACESIZE);
+            bool changed = false;
+            if (want_mod) changed |= GdiTranslator::modernize_logfont(wlf);
+            if (want_scale) changed |= LayoutEngine::scale_logfont(wlf, g_profile.font_scale);
+            if (changed) {
+                LOGFONTA mod = *lplf;
+                mod.lfHeight = wlf.lfHeight;
+                mod.lfWidth = wlf.lfWidth;
+                mod.lfQuality = wlf.lfQuality;
+                WideCharToMultiByte(CP_ACP, 0, wlf.lfFaceName, -1, mod.lfFaceName, LF_FACESIZE, nullptr, nullptr);
+                return orig_CreateFontIndirectA(&mod);
+            }
         }
     }
     return orig_CreateFontIndirectA(lplf);
@@ -442,11 +467,13 @@ void runtime_install_hooks(const AppProfile& profile) {
     g_hooks_installed = true;
 
     log_msg(LogLevel::Info, "hooks",
-            "Installed Win32/GDI hooks (backend=%s, theme=%s, backdrop=%s, smart_dark=%s, dpi=%s, memdc=%d, fonts=%d, fps=%d, xp_chrome=%d)",
+            "Installed Win32/GDI hooks (backend=%s, theme=%s, backdrop=%s, smart_dark=%s, dpi=%s, memdc=%d, fonts=%d, ui_scale=%.2f, font_scale=%.2f, resize_dlg=%d, fps=%d, xp_chrome=%d)",
             to_string(g_profile.backend), to_string(g_profile.theme_pack), to_string(g_profile.backdrop),
             to_string(g_profile.smart_dark), to_string(g_profile.dpi_mode),
             g_profile.memdc_vector_replay ? 1 : 0, g_profile.modernize_fonts ? 1 : 0,
-            g_profile.fps_limit, g_profile.force_xp_chrome ? 1 : 0);
+            static_cast<double>(g_profile.ui_scale), static_cast<double>(g_profile.font_scale),
+            g_profile.resizable_dialogs ? 1 : 0, g_profile.fps_limit,
+            g_profile.force_xp_chrome ? 1 : 0);
 }
 
 namespace {
@@ -493,6 +520,7 @@ void runtime_uninstall_hooks() {
     MH_DisableHook(MH_ALL_HOOKS);
     MH_Uninitialize();
     GdiTranslator::instance().shutdown();
+    LayoutEngine::instance().shutdown();
     ThemeEngine::instance().shutdown();
 }
 

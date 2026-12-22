@@ -46,6 +46,8 @@ static constexpr UINT WM_APP_COMPANION_DONE = WM_APP + 13;
 static constexpr UINT WM_APP_WATCH_EVENT = WM_APP + 14;
 static constexpr UINT WM_APP_UPDATE_DONE = WM_APP + 15;
 static constexpr int  FR_HOTKEY_USEARCH = 1;
+static constexpr int  FR_HOTKEY_FLYOUT = 2;
+static constexpr int  FR_HOTKEY_TRYACTIVE = 3;
 static constexpr UINT FR_TRAY_UID = 9001;
 
 enum ControlIds : int {
@@ -110,10 +112,27 @@ enum ControlIds : int {
     IDM_CTX_UNPATCH,
     IDM_CTX_IFEO,
     IDM_TRAY_USEARCH = 2101,
+    IDM_TRAY_FLYOUT,
+    IDM_TRAY_TRYACTIVE,
     IDM_TRAY_OPEN,
     IDM_TRAY_RUNNING,
     IDM_TRAY_WATCHER,
     IDM_TRAY_EXIT,
+
+    // Taskbar Watcher Flyout controls
+    IDC_FLY_LIST = 2201,
+    IDC_FLY_CMB_SCALE,
+    IDC_FLY_CHK_FONTS,
+    IDC_FLY_CHK_RESIZE,
+    IDC_FLY_BTN_TRY,
+    IDC_FLY_BTN_PERM_PROXY,
+    IDC_FLY_BTN_PERM_PATCH,
+    IDC_FLY_BTN_PERM_WATCH,
+    IDC_FLY_BTN_REVERT,
+    IDC_FLY_BTN_REFRESH,
+    IDC_FLY_BTN_WATCHER,
+    IDC_FLY_BTN_STUDIO,
+    IDC_FLY_STATUS,
 
     // Config tab controls
     IDC_CFG_BACKEND = 1201,
@@ -138,6 +157,7 @@ enum ControlIds : int {
     IDC_CFG_CHK_WATCHDOG,
     IDC_CFG_CHK_MYTERMS,
     IDC_CFG_CHK_MODFONTS,
+    IDC_CFG_CHK_RESIZEDLG,
     IDC_CFG_CHK_WATCH,
     IDC_CFG_BTN_SAVE,
     IDC_CFG_BTN_RELOAD,
@@ -255,11 +275,25 @@ struct StudioApp {
     HWND cfg_watchdog = nullptr;
     HWND cfg_myterms = nullptr;
     HWND cfg_modfonts = nullptr;
+    HWND cfg_resizedlg = nullptr;
     HWND cfg_watch = nullptr;
 
     std::vector<fr::CompanionInfo> companions;
     fr::ProgramWatcher watcher;
     bool busy_download = false;
+
+    // Taskbar Watcher Flyout state
+    HWND flyout_hwnd = nullptr;
+    HWND fly_list = nullptr;
+    HWND fly_scale = nullptr;
+    HWND fly_fonts = nullptr;
+    HWND fly_resize = nullptr;
+    HWND fly_status = nullptr;
+    std::vector<fr::ActiveWindowTarget> fly_windows;
+    std::vector<int> fly_scores;
+    bool start_in_flyout = false;
+    bool flyout_hotkey_reg = false;
+    bool tryactive_hotkey_reg = false;
 
     HWND ifeo_list = nullptr;
     HWND ifeo_edit = nullptr;
@@ -570,6 +604,7 @@ struct StudioApp {
         SendMessageW(cfg_watchdog,   BM_SETCHECK, d.safe_mode_watchdog ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_myterms,    BM_SETCHECK, d.use_myterms_console ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_modfonts,   BM_SETCHECK, d.modernize_fonts ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(cfg_resizedlg,  BM_SETCHECK, d.resizable_dialogs ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_watch,      BM_SETCHECK, config.watch_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
     }
 
@@ -604,6 +639,7 @@ struct StudioApp {
         d.safe_mode_watchdog = SendMessageW(cfg_watchdog, BM_GETCHECK, 0, 0) == BST_CHECKED;
         d.use_myterms_console = SendMessageW(cfg_myterms, BM_GETCHECK, 0, 0) == BST_CHECKED;
         d.modernize_fonts = SendMessageW(cfg_modfonts, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        d.resizable_dialogs = SendMessageW(cfg_resizedlg, BM_GETCHECK, 0, 0) == BST_CHECKED;
         config.watch_enabled = SendMessageW(cfg_watch, BM_GETCHECK, 0, 0) == BST_CHECKED;
 
         if (config.save_to_file(config_path)) {
@@ -748,7 +784,8 @@ struct StudioApp {
         MoveWindow(cfg_watchdog,   rx, cy + S(168), S(230), S(22), TRUE);
         MoveWindow(cfg_myterms,    rx, cy + S(192), S(230), S(22), TRUE);
         MoveWindow(cfg_modfonts,   rx + S(240), cy,         S(210), S(22), TRUE);
-        MoveWindow(cfg_watch,      rx + S(240), cy + S(24), S(210), S(22), TRUE);
+        MoveWindow(cfg_resizedlg,  rx + S(240), cy + S(24), S(210), S(22), TRUE);
+        MoveWindow(cfg_watch,      rx + S(240), cy + S(48), S(210), S(22), TRUE);
 
         int emu_y = S(380);
         int path_w = std::max(S(240), cw - S(300));
@@ -1194,6 +1231,7 @@ void create_all_controls(HWND hwnd) {
     g_app.cfg_watchdog   = make_ctrl(2, L"BUTTON", L"Crash-Watchdog Safe Mode",    BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_WATCHDOG);
     g_app.cfg_myterms    = make_ctrl(2, L"BUTTON", L"Use MyTerms for Console Apps",BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MYTERMS);
     g_app.cfg_modfonts   = make_ctrl(2, L"BUTTON", L"Modernize Legacy Fonts",      BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MODFONTS);
+    g_app.cfg_resizedlg  = make_ctrl(2, L"BUTTON", L"Resizable Fixed Dialogs",     BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_RESIZEDLG);
     g_app.cfg_watch      = make_ctrl(2, L"BUTTON", L"Background Program Watcher",  BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_WATCH);
 
     make_btn(2, IDC_CFG_BTN_SAVE,        L"Save fastredirect.json", ButtonKind::Primary);
@@ -1739,19 +1777,281 @@ void start_async_companion_install(HWND hwnd, const std::string& id) {
 
 void show_tray_menu(HWND hwnd) {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, IDM_TRAY_USEARCH, L"UltraSearch Quick Launch (Ctrl+Alt+F)");
-    AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN,    L"Open FastRedirect Studio");
-    AppendMenuW(menu, MF_STRING, IDM_TRAY_RUNNING, L"Scan Running Legacy Processes");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_FLYOUT,    L"Open Taskbar Watcher Flyout (Ctrl+Alt+W)");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_TRYACTIVE, L"Try Live Hook on Active Window (Ctrl+Alt+H)");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_USEARCH,   L"UltraSearch Quick Launch (Ctrl+Alt+F)");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN,      L"Open FastRedirect Studio");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_RUNNING,   L"Scan Running Legacy Processes");
     AppendMenuW(menu, MF_STRING | (g_app.watcher.is_running() ? MF_CHECKED : 0),
                 IDM_TRAY_WATCHER, L"Live Legacy Program Watcher");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT,    L"Exit FastRedirect");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT,      L"Exit FastRedirect");
     SetForegroundWindow(hwnd);
     POINT pt = {};
     GetCursorPos(&pt);
     TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
+}
+
+void flyout_set_status(const std::wstring& s) {
+    if (g_app.fly_status) SetWindowTextW(g_app.fly_status, s.c_str());
+    g_app.set_status(s);
+}
+
+void flyout_refresh_windows() {
+    if (!g_app.fly_list) return;
+    SendMessageW(g_app.fly_list, LB_RESETCONTENT, 0, 0);
+    g_app.fly_windows = fr::enumerate_hookable_windows();
+    g_app.fly_scores.clear();
+
+    struct Row { fr::ActiveWindowTarget win; int score; int bits; };
+    std::vector<Row> rows;
+    rows.reserve(g_app.fly_windows.size());
+    for (const auto& w : g_app.fly_windows) {
+        auto inf = fr::inspect_binary(w.exe_path);
+        rows.push_back({w, inf.valid ? inf.legacy_score : 0, inf.valid ? inf.bits : 0});
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        if (a.score != b.score) return a.score > b.score;
+        return a.win.title < b.win.title;
+    });
+
+    g_app.fly_windows.clear();
+    for (const auto& r : rows) {
+        g_app.fly_windows.push_back(r.win);
+        g_app.fly_scores.push_back(r.score);
+        std::wstring fname = fr::get_filename_w(r.win.exe_path);
+        wchar_t line[320];
+        swprintf(line, 320, L"[%02d | %d-bit] %ls — %ls",
+                 r.score, r.bits, fname.c_str(), r.win.title.c_str());
+        SendMessageW(g_app.fly_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line));
+    }
+    if (!g_app.fly_windows.empty()) {
+        SendMessageW(g_app.fly_list, LB_SETCURSEL, 0, 0);
+    }
+}
+
+float flyout_selected_scale() {
+    static const float kScales[] = {1.0f, 1.25f, 1.35f, 1.50f, 1.75f, 2.0f};
+    int idx = g_app.fly_scale ? static_cast<int>(SendMessageW(g_app.fly_scale, CB_GETCURSEL, 0, 0)) : 0;
+    if (idx < 0 || idx >= 6) idx = 0;
+    return kScales[idx];
+}
+
+void flyout_apply_try_profile(const std::wstring& exe_path) {
+    std::string key = fr::to_lower_a(fr::wide_to_utf8(fr::get_filename_w(exe_path)));
+    fr::AppProfile prof = g_app.config.resolve_for_exe(exe_path);
+    prof.ui_scale = flyout_selected_scale();
+    prof.font_scale = (prof.ui_scale > 1.05f) ? std::min(1.5f, 1.0f + (prof.ui_scale - 1.0f) * 0.5f) : 1.0f;
+    prof.modernize_fonts = g_app.fly_fonts && (SendMessageW(g_app.fly_fonts, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    prof.resizable_dialogs = g_app.fly_resize && (SendMessageW(g_app.fly_resize, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.config.apps[key] = prof;
+    g_app.config.save_to_file(fr::GlobalConfig::default_user_config_path());
+}
+
+void try_hook_active_window_live(HWND main_hwnd) {
+    fr::ActiveWindowTarget fg;
+    if (!fr::get_foreground_window_target(fg)) {
+        show_tray_balloon(main_hwnd, L"FastRedirect Try-Live", L"No hookable foreground window active.");
+        g_app.set_status(L"Ctrl+Alt+H: No hookable foreground window active.");
+        return;
+    }
+    flyout_apply_try_profile(fg.exe_path);
+    std::string msg;
+    bool ok = fr::attach_to_running_process(fg.pid, fr::get_module_dir_w(), msg);
+    std::wstring fname = fr::get_filename_w(fg.exe_path);
+    std::wstring status = (ok ? L"Live-hooked " : L"Attach failed for ") + fname + L" — " + fr::utf8_to_wide(msg);
+    flyout_set_status(status);
+    show_tray_balloon(main_hwnd,
+                      ok ? (L"Trying FastRedirect on " + fname) : L"FastRedirect Attach Failed",
+                      ok ? L"Press Ctrl+Shift+F12 ([P]=Make Permanent) or Ctrl+Alt+W to lock in."
+                         : fr::utf8_to_wide(msg));
+}
+
+LRESULT CALLBACK flyout_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE: {
+            fr::ThemeEngine::instance().apply_to_window(hwnd, g_app.self_profile);
+            auto mk = [&](const wchar_t* cls, const wchar_t* txt, DWORD style, int x, int y, int w, int h, int id) {
+                HWND c = CreateWindowExW(0, cls, txt, WS_CHILD | WS_VISIBLE | style,
+                                         g_app.S(x), g_app.S(y), g_app.S(w), g_app.S(h),
+                                         hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                         GetModuleHandleW(nullptr), nullptr);
+                SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.res.font_regular), TRUE);
+                return c;
+            };
+            mk(L"BUTTON", L"Watcher",  BS_PUSHBUTTON, 224, 10, 76, 26, IDC_FLY_BTN_WATCHER);
+            mk(L"BUTTON", L"Studio",   BS_PUSHBUTTON, 306, 10, 80, 26, IDC_FLY_BTN_STUDIO);
+            g_app.fly_list = mk(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, 14, 48, 372, 168, IDC_FLY_LIST);
+
+            g_app.fly_scale = mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 14, 224, 112, 160, IDC_FLY_CMB_SCALE);
+            const wchar_t* scales[] = {L"UI 1.00x", L"UI 1.25x", L"UI 1.35x", L"UI 1.50x", L"UI 1.75x", L"UI 2.00x"};
+            for (const wchar_t* s : scales) SendMessageW(g_app.fly_scale, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
+            SendMessageW(g_app.fly_scale, CB_SETCURSEL, 1, 0);
+
+            g_app.fly_fonts = mk(L"BUTTON", L"Modern Fonts", BS_AUTOCHECKBOX, 134, 226, 118, 22, IDC_FLY_CHK_FONTS);
+            g_app.fly_resize = mk(L"BUTTON", L"Resize Dialogs", BS_AUTOCHECKBOX, 256, 226, 130, 22, IDC_FLY_CHK_RESIZE);
+            SendMessageW(g_app.fly_fonts, BM_SETCHECK, BST_CHECKED, 0);
+            SendMessageW(g_app.fly_resize, BM_SETCHECK, BST_CHECKED, 0);
+
+            mk(L"BUTTON", L"Try Live Hook (On-The-Fly)", BS_DEFPUSHBUTTON, 14, 258, 286, 32, IDC_FLY_BTN_TRY);
+            mk(L"BUTTON", L"Refresh",                    BS_PUSHBUTTON,    306, 258, 80, 32, IDC_FLY_BTN_REFRESH);
+
+            mk(L"BUTTON", L"Make Permanent (Proxy)", BS_PUSHBUTTON, 14, 300, 182, 30, IDC_FLY_BTN_PERM_PROXY);
+            mk(L"BUTTON", L"PE Patch (.fredir)",     BS_PUSHBUTTON, 204, 300, 182, 30, IDC_FLY_BTN_PERM_PATCH);
+            mk(L"BUTTON", L"Always Auto-Hook",       BS_PUSHBUTTON, 14, 336, 182, 28, IDC_FLY_BTN_PERM_WATCH);
+            mk(L"BUTTON", L"Undo / Revert",          BS_PUSHBUTTON, 204, 336, 182, 28, IDC_FLY_BTN_REVERT);
+
+            g_app.fly_status = mk(L"STATIC", L"Select a window -> Try Live Hook -> Make Permanent if it works!",
+                                  SS_ENDELLIPSIS, 14, 374, 372, 36, IDC_FLY_STATUS);
+            SendMessageW(g_app.fly_status, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.res.font_small), TRUE);
+            return 0;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc = {};
+            GetClientRect(hwnd, &rc);
+            FillRect(hdc, &rc, g_app.res.br_card);
+            HPEN pen = CreatePen(PS_SOLID, 1, Palette::BorderStrong);
+            HGDIOBJ op = SelectObject(hdc, pen);
+            HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, 0, 0, rc.right, rc.bottom);
+            SelectObject(hdc, ob);
+            SelectObject(hdc, op);
+            DeleteObject(pen);
+
+            SetBkMode(hdc, TRANSPARENT);
+            SelectObject(hdc, g_app.res.font_semibold);
+            SetTextColor(hdc, Palette::AccentCyan);
+            RECT tr = {g_app.S(14), g_app.S(10), g_app.S(220), g_app.S(36)};
+            std::wstring hdr = std::wstring(L"FastRedirect Flyout • ") +
+                               (g_app.watcher.is_running() ? L"WATCHING" : L"READY");
+            DrawTextW(hdc, hdr.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORBTN: {
+            HDC hdc = reinterpret_cast<HDC>(wp);
+            SetTextColor(hdc, Palette::TextPrimary);
+            SetBkColor(hdc, (msg == WM_CTLCOLORLISTBOX) ? Palette::BgInput : Palette::BgCard);
+            return reinterpret_cast<LRESULT>((msg == WM_CTLCOLORLISTBOX) ? g_app.res.br_input : g_app.res.br_card);
+        }
+        case WM_ACTIVATE:
+            if (LOWORD(wp) == WA_INACTIVE && g_app.auto_exit_ms == 0) {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+            return 0;
+        case WM_KEYDOWN:
+            if (wp == VK_ESCAPE) {
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
+            break;
+        case WM_COMMAND: {
+            int id = LOWORD(wp);
+            std::wstring rt_dir = fr::get_module_dir_w();
+            if (id == IDC_FLY_BTN_REFRESH) {
+                flyout_refresh_windows();
+                flyout_set_status(L"Refreshed " + std::to_wstring(g_app.fly_windows.size()) + L" open window(s).");
+                return 0;
+            }
+            if (id == IDC_FLY_BTN_STUDIO) {
+                ShowWindow(hwnd, SW_HIDE);
+                restore_from_tray(g_app.hwnd, false);
+                return 0;
+            }
+            if (id == IDC_FLY_BTN_WATCHER) {
+                SendMessageW(g_app.hwnd, WM_COMMAND, MAKEWPARAM(IDM_TRAY_WATCHER, 0), 0);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+
+            int sel = g_app.fly_list ? static_cast<int>(SendMessageW(g_app.fly_list, LB_GETCURSEL, 0, 0)) : -1;
+            if (sel < 0 || static_cast<size_t>(sel) >= g_app.fly_windows.size()) {
+                flyout_set_status(L"Select an open application window from the list first.");
+                return 0;
+            }
+            const auto target = g_app.fly_windows[static_cast<size_t>(sel)];
+            std::wstring cli = rt_dir + L"\\fastredirect.exe";
+            if (!fr::file_exists_w(cli)) cli = rt_dir + L"\\fastredirect32.exe";
+
+            if (id == IDC_FLY_BTN_TRY) {
+                flyout_apply_try_profile(target.exe_path);
+                std::string msg;
+                bool ok = fr::attach_to_running_process(target.pid, rt_dir, msg);
+                flyout_set_status(fr::utf8_to_wide(ok ? (msg + " — Works? Click Make Permanent!") : msg));
+                return 0;
+            }
+            if (id == IDC_FLY_BTN_PERM_PROXY || id == IDC_FLY_BTN_PERM_PATCH || id == IDC_FLY_BTN_PERM_WATCH) {
+                flyout_apply_try_profile(target.exe_path);
+                std::string method = (id == IDC_FLY_BTN_PERM_PATCH) ? "patch"
+                                   : (id == IDC_FLY_BTN_PERM_WATCH) ? "watch" : "proxy";
+                std::string msg;
+                fr::make_app_permanent(target.exe_path, method, rt_dir, cli, msg);
+                g_app.config = fr::GlobalConfig::load_for_current_process(rt_dir);
+                if (method == "watch" && !g_app.watcher.is_running()) start_live_watcher(g_app.hwnd);
+                flyout_set_status(fr::utf8_to_wide(msg));
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (id == IDC_FLY_BTN_REVERT) {
+                std::string m1, m2;
+                bool r1 = fr::remove_proxy_wrapper(target.exe_path, m1);
+                auto r2 = fr::unpatch_executable(target.exe_path);
+                std::string fname = fr::to_lower_a(fr::wide_to_utf8(fr::get_filename_w(target.exe_path)));
+                auto& wa = g_app.config.watch_always;
+                wa.erase(std::remove(wa.begin(), wa.end(), fname), wa.end());
+                g_app.config.save_to_file(fr::GlobalConfig::default_user_config_path());
+                flyout_set_status(L"Reverted permanent rules for " + fr::get_filename_w(target.exe_path) +
+                                  ((r1 || r2.ok) ? L" (proxy/patch removed)" : L" (watch rule cleared)"));
+                return 0;
+            }
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void toggle_taskbar_flyout(HWND main_hwnd) {
+    if (!g_app.flyout_hwnd || !IsWindow(g_app.flyout_hwnd)) {
+        static bool registered = false;
+        if (!registered) {
+            WNDCLASSW wc = {};
+            wc.lpfnWndProc = flyout_wnd_proc;
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+            wc.lpszClassName = L"FastRedirectFlyoutWnd";
+            RegisterClassW(&wc);
+            registered = true;
+        }
+        g_app.flyout_hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            L"FastRedirectFlyoutWnd", L"FastRedirect Watcher Flyout",
+            WS_POPUP | WS_CLIPCHILDREN,
+            0, 0, g_app.S(400), g_app.S(422),
+            main_hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    }
+    if (!g_app.flyout_hwnd) return;
+
+    if (IsWindowVisible(g_app.flyout_hwnd)) {
+        ShowWindow(g_app.flyout_hwnd, SW_HIDE);
+        return;
+    }
+
+    RECT wa = {};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int fw = g_app.S(400);
+    int fh = g_app.S(422);
+    int fx = wa.right - fw - g_app.S(12);
+    int fy = wa.bottom - fh - g_app.S(12);
+    SetWindowPos(g_app.flyout_hwnd, HWND_TOPMOST, fx, fy, fw, fh, SWP_SHOWWINDOW);
+    flyout_refresh_windows();
+    SetForegroundWindow(g_app.flyout_hwnd);
+    InvalidateRect(g_app.flyout_hwnd, nullptr, TRUE);
 }
 
 void show_us_context_menu(HWND hwnd) {
@@ -1798,11 +2098,16 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_app.load_ultrafind_cache_or_samples();
             g_app.switch_tab(g_app.initial_tab);
             g_app.hotkey_registered = RegisterHotKey(hwnd, FR_HOTKEY_USEARCH, MOD_CONTROL | MOD_ALT, 'F') != FALSE;
-            if (g_app.start_in_tray) {
+            g_app.flyout_hotkey_reg = RegisterHotKey(hwnd, FR_HOTKEY_FLYOUT, MOD_CONTROL | MOD_ALT, 'W') != FALSE;
+            g_app.tryactive_hotkey_reg = RegisterHotKey(hwnd, FR_HOTKEY_TRYACTIVE, MOD_CONTROL | MOD_ALT, 'H') != FALSE;
+            if (g_app.start_in_tray || g_app.start_in_flyout) {
                 add_tray_icon(hwnd);
             }
-            if (g_app.config.watch_enabled) {
+            if (g_app.config.watch_enabled || g_app.start_in_flyout) {
                 start_live_watcher(hwnd);
+            }
+            if (g_app.start_in_flyout) {
+                toggle_taskbar_flyout(hwnd);
             }
             SetTimer(hwnd, 203, 15000, nullptr); // Background USN Journal delta sync when in tray
             if (!g_app.screenshot_path.empty()) {
@@ -1818,9 +2123,22 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 restore_from_tray(hwnd, true);
                 return 0;
             }
+            if (wp == FR_HOTKEY_FLYOUT) {
+                add_tray_icon(hwnd);
+                toggle_taskbar_flyout(hwnd);
+                return 0;
+            }
+            if (wp == FR_HOTKEY_TRYACTIVE) {
+                add_tray_icon(hwnd);
+                try_hook_active_window_live(hwnd);
+                return 0;
+            }
             break;
         case WM_APP_TRAY_ICON:
-            if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
+            if (lp == WM_LBUTTONUP) {
+                toggle_taskbar_flyout(hwnd);
+            } else if (lp == WM_LBUTTONDBLCLK) {
+                if (g_app.flyout_hwnd) ShowWindow(g_app.flyout_hwnd, SW_HIDE);
                 restore_from_tray(hwnd, false);
             } else if (lp == WM_RBUTTONUP) {
                 show_tray_menu(hwnd);
@@ -2089,7 +2407,9 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ShowWindow(hwnd, SW_HIDE);
                 return 0;
             }
-            if (id == IDM_TRAY_USEARCH) { restore_from_tray(hwnd, true); return 0; }
+            if (id == IDM_TRAY_FLYOUT)    { toggle_taskbar_flyout(hwnd); return 0; }
+            if (id == IDM_TRAY_TRYACTIVE) { try_hook_active_window_live(hwnd); return 0; }
+            if (id == IDM_TRAY_USEARCH)   { restore_from_tray(hwnd, true); return 0; }
             if (id == IDM_TRAY_OPEN)    { restore_from_tray(hwnd, false); return 0; }
             if (id == IDM_TRAY_RUNNING) { restore_from_tray(hwnd, true); start_async_ultrafind(2); return 0; }
             if (id == IDM_TRAY_WATCHER || id == IDC_DIAG_BTN_WATCHER) {
@@ -2527,9 +2847,21 @@ LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_DESTROY:
             g_app.watcher.stop();
+            if (g_app.flyout_hwnd && IsWindow(g_app.flyout_hwnd)) {
+                DestroyWindow(g_app.flyout_hwnd);
+                g_app.flyout_hwnd = nullptr;
+            }
             if (g_app.hotkey_registered) {
                 UnregisterHotKey(hwnd, FR_HOTKEY_USEARCH);
                 g_app.hotkey_registered = false;
+            }
+            if (g_app.flyout_hotkey_reg) {
+                UnregisterHotKey(hwnd, FR_HOTKEY_FLYOUT);
+                g_app.flyout_hotkey_reg = false;
+            }
+            if (g_app.tryactive_hotkey_reg) {
+                UnregisterHotKey(hwnd, FR_HOTKEY_TRYACTIVE);
+                g_app.tryactive_hotkey_reg = false;
             }
             remove_tray_icon(hwnd);
             g_app.res.destroy();
@@ -2555,6 +2887,9 @@ void parse_gui_cmdline() {
             g_app.self_profile.force_xp_chrome = true;
         } else if (a == L"--tray") {
             g_app.start_in_tray = true;
+        } else if (a == L"--flyout") {
+            g_app.start_in_tray = true;
+            g_app.start_in_flyout = true;
         } else if (a == L"--tab" && i + 1 < argc) {
             g_app.initial_tab = std::clamp(_wtoi(argv[++i]), 0, 4);
         }

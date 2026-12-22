@@ -127,10 +127,11 @@ add_executable(legacy_console_app${FR_BITS} tests/samples/legacy_console_app.cpp
 fr_apply_xp_flags(legacy_console_app${FR_BITS} FALSE)
 target_link_libraries(legacy_console_app${FR_BITS} PRIVATE kernel32)
 
-# Tiered GPU Backends + Theme Engine + Virtual-DPI + Crash Watchdog (shared by runtime DLL, console renderer, and GUI)
+# Tiered GPU Backends + Theme Engine + Virtual-DPI + Layout Engine + Crash Watchdog (shared by runtime DLL, console renderer, and GUI)
 add_library(fr_engine STATIC
     src/runtime/theme_engine.cpp
     src/runtime/dpi_mapper.cpp
+    src/runtime/layout_engine.cpp
     src/runtime/gdi_translator.cpp
     src/runtime/watchdog.cpp
     src/backends/backend_factory.cpp
