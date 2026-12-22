@@ -264,21 +264,21 @@ MIT License. Includes vendored [MinHook](https://github.com/TsudaKageyu/minhook)
 <!-- latest-release:start -->
 ## Latest release: FastRedirect v2.2.0
 
-Released 2026-12-21. [Release notes](https://gitlab.com/ibay770/fastredirect/-/releases/v2.2.0)
+Released 2026-12-22. [Release notes](https://gitlab.com/ibay770/fastredirect/-/releases/v2.2.0)
 
 Downloads:
-- [FastRedirect-Setup-v2.2.0.exe (Unified Inno Setup installer, x64 + x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/FastRedirect-Setup-v2.2.0.exe)
-- [FastRedirect-Portable-v2.2.0.zip (Portable ZIP, XP SP3–Win11, x64 + x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/FastRedirect-Portable-v2.2.0.zip)
-- [SHA256SUMS.txt](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/SHA256SUMS.txt)
-- [fastredirect.exe (64-bit x64 CLI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect.exe)
-- [fastredirect_ui.exe (64-bit x64 Studio GUI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect_ui.exe)
-- [fr_runtime64.dll (64-bit x64 Runtime)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_runtime64.dll)
-- [fr_inject64.exe (64-bit x64 Injector)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_inject64.exe)
-- [version.dll (64-bit x64 Proxy)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/version.dll)
-- [fastredirect32.exe (32-bit x86 CLI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect32.exe)
-- [fastredirect_ui32.exe (32-bit x86 Studio GUI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect_ui32.exe)
-- [fr_runtime32.dll (32-bit x86 Runtime)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_runtime32.dll)
-- [fr_inject32.exe (32-bit x86 Injector)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_inject32.exe)
 - [version-x86.dll (32-bit x86 Proxy)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/version-x86.dll)
+- [fr_inject32.exe (32-bit x86 Injector)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_inject32.exe)
+- [fr_runtime32.dll (32-bit x86 Runtime)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_runtime32.dll)
+- [fastredirect_ui32.exe (32-bit x86 Studio GUI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect_ui32.exe)
+- [fastredirect32.exe (32-bit x86 CLI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect32.exe)
+- [version.dll (64-bit x64 Proxy)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/version.dll)
+- [fr_inject64.exe (64-bit x64 Injector)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_inject64.exe)
+- [fr_runtime64.dll (64-bit x64 Runtime)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_runtime64.dll)
+- [fastredirect_ui.exe (64-bit x64 Studio GUI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect_ui.exe)
+- [fastredirect.exe (64-bit x64 CLI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect.exe)
+- [SHA256SUMS.txt](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/SHA256SUMS.txt)
+- [FastRedirect-Portable-v2.2.0.zip (Portable ZIP, XP SP3–Win11, x64 + x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/FastRedirect-Portable-v2.2.0.zip)
+- [FastRedirect-Setup-v2.2.0.exe (Unified Inno Setup installer, x64 + x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/FastRedirect-Setup-v2.2.0.exe)
 
 <!-- latest-release:end -->
