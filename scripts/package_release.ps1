@@ -21,6 +21,7 @@ New-Item -ItemType Directory -Force -Path $release | Out-Null
 
 # 3. Build Inno Setup Installer
 $isccCandidates = @(
+    "C:\tools\inno\ISCC.exe",
     "C:\Users\Administrator\AppData\Local\Programs\Inno Setup 7\ISCC.exe",
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
     "C:\Program Files\Inno Setup 6\ISCC.exe"

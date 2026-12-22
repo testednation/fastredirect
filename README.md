@@ -75,10 +75,10 @@ Every post-XP API (`dwmapi`, `uxtheme` ordinals, `shcore`, `d3d11`, `dxgi`, `d2d
 
 ## Download & Install
 
-Prebuilt releases are published on the [GitLab Releases](https://gitlab.com/ibay770/fastredirect/-/releases) page (latest **v2.0.0** direct downloads):
+Prebuilt releases are published on the [GitLab Releases](https://gitlab.com/ibay770/fastredirect/-/releases) page (latest **v2.2.0** direct downloads):
 
-- **Unified Windows Installer (`FastRedirect-Setup-v2.0.0.exe`, 4.22 MB)** — [Direct Download](https://gitlab.com/-/project/90107512/uploads/cec3828e6e72b0a019996753e35e724d/FastRedirect-Setup-v2.0.0.exe) (SHA-256: `49a0bb356277721ccb5fe5f731f94c68bf54a67e73bc6ea9631c97e00917c301`) — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies, Everything SDK & UltraView2 loaders on 64-bit Windows, with optional Desktop shortcut, CLI `PATH`, cascading Explorer right-click submenu, `fastredirect://` URI handler, and System Tray autostart.
-- **Portable ZIP (`FastRedirect-Portable-v2.0.0.zip`, 4.99 MB)** — [Direct Download](https://gitlab.com/-/project/90107512/uploads/d6cbdd03fe4a782d339ec08c8b31a656/FastRedirect-Portable-v2.0.0.zip) (SHA-256: `4410406abe241ba4b15ad624a8906b8cc9bb035cf108a04b85d4a2cf19ba7c47`) — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`, Everything SDK & UltraView2 bridges), compatible with **Windows XP SP3 through Windows 11**.
+- **Unified Windows Installer (`FastRedirect-Setup-v2.2.0.exe`, 4.42 MB)** — [Direct Download](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/FastRedirect-Setup-v2.2.0.exe) (SHA-256: `fa0f3cf0607c176e4faf6b2455779379a260ca9afb0281374b37179b5aadc0ac`) — Inno Setup installer for Windows 7–11 (`x64` & `x86`). Automatically installs both `x64` and `x86` runtimes/proxies, Everything SDK & UltraView2 loaders on 64-bit Windows, with optional Desktop shortcut, CLI `PATH`, cascading Explorer right-click submenu, `fastredirect://` URI handler, and System Tray autostart.
+- **Portable ZIP (`FastRedirect-Portable-v2.2.0.zip`, 5.43 MB)** — [Direct Download](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/FastRedirect-Portable-v2.2.0.zip) (SHA-256: `a5ff7ce9c79d4e56d32dcba1a6666729b93653403d28997621363465aff97dbe`) — Zero-install archive containing both `x64` and `x86` binaries (`fastredirect.exe`, `fastredirect32.exe`, `fastredirect_ui.exe`, `fastredirect_ui32.exe`, Everything SDK & UltraView2 bridges), compatible with **Windows XP SP3 through Windows 11**.
 
 ---
 
@@ -262,30 +262,23 @@ Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Win
 MIT License. Includes vendored [MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-Clause).
 
 <!-- latest-release:start -->
-## Latest release: FastRedirect v2.0.1
+## Latest release: FastRedirect v2.2.0
 
-Released 2026-12-16. [Release notes](https://gitlab.com/ibay770/fastredirect/-/releases/v2.0.1)
+Released 2026-12-21. [Release notes](https://gitlab.com/ibay770/fastredirect/-/releases/v2.2.0)
 
 Downloads:
-- [fastredirect-v2.0.1-setup-x86.exe (Inno Setup installer, x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect-v2.0.1-setup-x86.exe)
-- [fastredirect-v2.0.1-setup-x64.exe (Inno Setup installer, x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect-v2.0.1-setup-x64.exe)
-- [fastredirect-v2.0.1-portable-x86.zip (Portable ZIP, 32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect-v2.0.1-portable-x86.zip)
-- [version-x86.dll (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/version-x86.dll)
-- [legacy_gdi_app32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/legacy_gdi_app32.exe)
-- [legacy_console_app32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/legacy_console_app32.exe)
-- [hardcoded_white_app32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/hardcoded_white_app32.exe)
-- [fr_runtime32.dll (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fr_runtime32.dll)
-- [fr_inject32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fr_inject32.exe)
-- [fastredirect_ui32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect_ui32.exe)
-- [fastredirect32.exe (32-bit x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect32.exe)
-- [fastredirect-v2.0.1-portable.zip (Portable ZIP)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect-v2.0.1-portable.zip)
-- [version.dll (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/version.dll)
-- [legacy_gdi_app64.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/legacy_gdi_app64.exe)
-- [legacy_console_app64.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/legacy_console_app64.exe)
-- [hardcoded_white_app64.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/hardcoded_white_app64.exe)
-- [fr_runtime64.dll (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fr_runtime64.dll)
-- [fr_inject64.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fr_inject64.exe)
-- [fastredirect_ui.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect_ui.exe)
-- [fastredirect.exe (64-bit x64)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.0.1/fastredirect.exe)
+- [FastRedirect-Setup-v2.2.0.exe (Unified Inno Setup installer, x64 + x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/FastRedirect-Setup-v2.2.0.exe)
+- [FastRedirect-Portable-v2.2.0.zip (Portable ZIP, XP SP3–Win11, x64 + x86)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/FastRedirect-Portable-v2.2.0.zip)
+- [SHA256SUMS.txt](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/SHA256SUMS.txt)
+- [fastredirect.exe (64-bit x64 CLI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect.exe)
+- [fastredirect_ui.exe (64-bit x64 Studio GUI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect_ui.exe)
+- [fr_runtime64.dll (64-bit x64 Runtime)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_runtime64.dll)
+- [fr_inject64.exe (64-bit x64 Injector)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_inject64.exe)
+- [version.dll (64-bit x64 Proxy)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/version.dll)
+- [fastredirect32.exe (32-bit x86 CLI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect32.exe)
+- [fastredirect_ui32.exe (32-bit x86 Studio GUI)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fastredirect_ui32.exe)
+- [fr_runtime32.dll (32-bit x86 Runtime)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_runtime32.dll)
+- [fr_inject32.exe (32-bit x86 Injector)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/fr_inject32.exe)
+- [version-x86.dll (32-bit x86 Proxy)](https://gitlab.com/api/v4/projects/90107512/packages/generic/fastredirect/2.2.0/version-x86.dll)
 
 <!-- latest-release:end -->
