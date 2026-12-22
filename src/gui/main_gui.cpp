@@ -586,7 +586,13 @@ struct StudioApp {
         if (config.save_to_file(config_path)) {
             set_status(L"Saved configuration to " + config_path);
         } else {
-            set_status(L"Failed to save configuration to " + config_path);
+            std::wstring user_cfg = fr::GlobalConfig::default_user_config_path();
+            if (config.save_to_file(user_cfg)) {
+                config_path = user_cfg;
+                set_status(L"Saved configuration to " + config_path);
+            } else {
+                set_status(L"Failed to save configuration to " + config_path);
+            }
         }
     }
 

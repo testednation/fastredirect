@@ -15,6 +15,8 @@
 
 namespace fr {
 
+#define FR_VERSION_STRING "2.0.2"
+
 // XP-safe critical section mutex (avoids Vista+ SRWLock / winpthread imports)
 class Mutex {
 public:

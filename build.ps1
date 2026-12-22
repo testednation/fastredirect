@@ -5,7 +5,24 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$env:PATH = "C:\tools\w64devkit\bin;$env:PATH"
+
+# Auto-discover portable toolchains (w64devkit, CMake, Ninja) if not already on PATH
+$extraBins = @(
+    "C:\tools\w64devkit\bin",
+    "C:\tools\ninja",
+    "C:\Program Files\CMake\bin"
+)
+if (Test-Path "C:\tools\cmake") {
+    $cmakeDir = Get-ChildItem "C:\tools\cmake" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if ($cmakeDir -and (Test-Path (Join-Path $cmakeDir.FullName "bin\cmake.exe"))) {
+        $extraBins += (Join-Path $cmakeDir.FullName "bin")
+    }
+}
+$validExtra = $extraBins | Where-Object { Test-Path $_ }
+if ($validExtra.Count -gt 0) {
+    $env:PATH = (($validExtra -join ';') + ';' + $env:PATH)
+}
 $root = $PSScriptRoot
 
 function Build-One([string]$a, [string]$toolchain) {

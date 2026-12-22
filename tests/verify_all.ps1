@@ -1,7 +1,8 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root "dist"
-$objdump = "C:\tools\w64devkit\bin\objdump.exe"
+$objdumpCmd = Get-Command objdump.exe -ErrorAction SilentlyContinue
+$objdump = if ($objdumpCmd) { $objdumpCmd.Source } elseif (Test-Path "C:\tools\w64devkit\bin\objdump.exe") { "C:\tools\w64devkit\bin\objdump.exe" } else { throw "objdump.exe not found on PATH or in C:\tools\w64devkit\bin" }
 $fails = 0
 
 function Assert-True([bool]$cond, [string]$msg) {
@@ -151,7 +152,7 @@ $env:FR_LOG_FILE = ""
 $trayProc = Start-Process -FilePath "$dist\fastredirect_ui.exe" -ArgumentList "--tray --auto-exit-ms=650" -PassThru -Wait
 Assert-True ($trayProc.ExitCode -eq 0) "FastRedirect Studio --tray mode started and exited cleanly"
 
-Write-Host "`n=== 13. Live E2E: v2.0.0 CLI Integrations (UltraView2, Shortcuts, Catalog, Profiles, Stdout, Watchdog) ===" -ForegroundColor Cyan
+Write-Host "`n=== 13. Live E2E: CLI Integrations (UltraView2, Shortcuts, Catalog, Profiles, Stdout, Watchdog) ===" -ForegroundColor Cyan
 $usStd = & "$dist\fastredirect.exe" ultrasearch "bits:32" --index "$ufIdx" --stdout | Out-String
 Assert-True ($LASTEXITCODE -eq 0 -and $usStd -match "legacy_gdi_app32\.exe") "ultrasearch --stdout outputs clean raw paths"
 
@@ -167,7 +168,19 @@ $uvDir = Join-Path $tmp "uv_test_app"
 New-Item -ItemType Directory -Force -Path $uvDir | Out-Null
 Copy-Item "$dist\samples\legacy_gdi_app64.exe" "$uvDir\legacy_gdi_app64.exe" -Force
 & "$dist\fastredirect.exe" ultraview "$uvDir\legacy_gdi_app64.exe"
-Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path "$uvDir\WebView2Loader.dll")) "ultraview deployed bitness-matched UltraView2 bridge DLLs"
+Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path "$uvDir\WebView2Loader.dll")) "ultraview deployed bitness-matched 64-bit UltraView2 bridge DLLs"
+
+$uvDir32 = Join-Path $tmp "uv_test_app32"
+New-Item -ItemType Directory -Force -Path $uvDir32 | Out-Null
+Copy-Item "$dist\samples\legacy_gdi_app32.exe" "$uvDir32\legacy_gdi_app32.exe" -Force
+& "$dist\fastredirect.exe" ultraview "$uvDir32\legacy_gdi_app32.exe"
+$uv32Ok = ($LASTEXITCODE -eq 0)
+$uv32Mismatch = $false
+foreach ($dll in (Get-ChildItem "$uvDir32\*.dll" -ErrorAction SilentlyContinue)) {
+    $ins = & "$dist\fastredirect.exe" inspect $dll.FullName --json | ConvertFrom-Json
+    if ($ins.bits -ne 32) { $uv32Mismatch = $true }
+}
+Assert-True ($uv32Ok -and -not $uv32Mismatch) "ultraview deployed only 32-bit UltraView2 DLL(s) beside 32-bit EXE"
 
 $profOut = Join-Path $tmp "sample.frprofile.json"
 & "$dist\fastredirect.exe" profile export legacy_gdi_app32.exe "$profOut"

@@ -87,8 +87,10 @@ std::vector<CompanionInfo> Integrations::detect_companions(const GlobalConfig& c
         c.path = find_ultraview2_dir(cfg, runtime_dir);
         c.available = !c.path.empty();
         if (c.available) {
-            bool has_core = file_exists_w(c.path + L"\\WebCore.dll");
-            c.detail = has_core ? "Full Chromium WebCore + Loader ready"
+            bool has_core = file_exists_w(c.path + L"\\WebCore.dll") ||
+                            file_exists_w(c.path + L"\\libcef.dll") ||
+                            file_exists_w(c.path + L"\\UltraViewRuntime.exe");
+            c.detail = has_core ? "Full Chromium/CEF Runtime + Loader ready"
                                 : "Bundled UltraView2 Loader/Shell bridge ready";
         } else {
             c.detail = "Not found";
@@ -182,8 +184,14 @@ std::vector<CompanionInfo> Integrations::detect_companions(const GlobalConfig& c
         c.name = "otvdm (Win16)";
         std::vector<std::wstring> cands;
         if (!cfg.otvdm_path.empty()) cands.push_back(utf8_to_wide(cfg.otvdm_path));
+        cands.push_back(L"C:\\otvdm\\otvdmw.exe");
         cands.push_back(L"C:\\otvdm\\otvdm.exe");
+        cands.push_back(L"C:\\Program Files\\otvdm\\otvdmw.exe");
         cands.push_back(L"C:\\Program Files\\otvdm\\otvdm.exe");
+        cands.push_back(L"C:\\Program Files\\StarInstaller\\WineVDM\\otvdmw.exe");
+        cands.push_back(L"C:\\Program Files\\StarInstaller\\WineVDM\\otvdm.exe");
+        cands.push_back(L"C:\\Program Files (x86)\\StarInstaller\\WineVDM\\otvdmw.exe");
+        cands.push_back(L"C:\\Program Files (x86)\\StarInstaller\\WineVDM\\otvdm.exe");
         c.path = first_existing_file(cands);
         c.available = !c.path.empty();
         c.detail = c.available ? "16-bit Win16 delegator ready" : "Optional (install otvdm for Win16 NE apps)";
@@ -199,6 +207,8 @@ std::vector<CompanionInfo> Integrations::detect_companions(const GlobalConfig& c
         if (!cfg.dgvoodoo_path.empty()) cands.push_back(utf8_to_wide(cfg.dgvoodoo_path));
         cands.push_back(L"C:\\dgVoodoo2");
         cands.push_back(L"C:\\Program Files\\dgVoodoo2");
+        cands.push_back(L"C:\\Program Files\\StarInstaller\\XPGameFixes\\dgVoodoo2");
+        cands.push_back(L"C:\\Program Files (x86)\\StarInstaller\\XPGameFixes\\dgVoodoo2");
         c.path = first_existing_dir(cands);
         c.available = !c.path.empty();
         c.detail = c.available ? "DirectDraw/D3D8 GPU wrapper available" : "Optional (for legacy DirectDraw/D3D8 titles)";
@@ -238,16 +248,39 @@ bool Integrations::deploy_ultraview2_bridge(const std::wstring& target_exe,
         }
     };
 
+    auto first_matching_bits_file = [&](const std::vector<std::wstring>& candidates) -> std::wstring {
+        for (const auto& cand : candidates) {
+            if (cand.empty() || !file_exists_w(cand)) continue;
+            auto dll_info = inspect_binary(cand);
+            if (dll_info.valid && dll_info.bits == info.bits) {
+                return cand;
+            }
+        }
+        return L"";
+    };
+
     if (info.bits == 64) {
-        copy_with_bak(first_existing_file({uv_dir + L"\\WebView2Loader.dll", uv_dir + L"\\x64\\WebView2Loader.dll"}),
-                      L"WebView2Loader.dll");
-        copy_with_bak(first_existing_file({uv_dir + L"\\UltraViewShell.dll", uv_dir + L"\\x64\\UltraViewShell.dll"}),
-                      L"UltraViewShell.dll");
+        copy_with_bak(first_matching_bits_file({
+            uv_dir + L"\\x64\\WebView2Loader.dll",
+            uv_dir + L"\\WebView2Loader.dll",
+            runtime_dir + L"\\ultraview2\\x64\\WebView2Loader.dll"
+        }), L"WebView2Loader.dll");
+        copy_with_bak(first_matching_bits_file({
+            uv_dir + L"\\x64\\UltraViewShell.dll",
+            uv_dir + L"\\UltraViewShell.dll",
+            runtime_dir + L"\\ultraview2\\x64\\UltraViewShell.dll"
+        }), L"UltraViewShell.dll");
     } else {
-        copy_with_bak(first_existing_file({uv_dir + L"\\x86\\WebView2Loader.dll", uv_dir + L"\\WebView2Loader.dll"}),
-                      L"WebView2Loader.dll");
-        copy_with_bak(first_existing_file({uv_dir + L"\\x86\\UltraViewShell.dll", uv_dir + L"\\UltraViewShell.dll"}),
-                      L"UltraViewShell.dll");
+        copy_with_bak(first_matching_bits_file({
+            uv_dir + L"\\x86\\WebView2Loader.dll",
+            uv_dir + L"\\WebView2Loader.dll",
+            runtime_dir + L"\\ultraview2\\x86\\WebView2Loader.dll"
+        }), L"WebView2Loader.dll");
+        copy_with_bak(first_matching_bits_file({
+            uv_dir + L"\\x86\\UltraViewShell.dll",
+            uv_dir + L"\\UltraViewShell.dll",
+            runtime_dir + L"\\ultraview2\\x86\\UltraViewShell.dll"
+        }), L"UltraViewShell.dll");
     }
 
     if (copied == 0) {
@@ -299,7 +332,7 @@ bool Integrations::export_launcher_catalog(const std::vector<UltraFindEntry>& en
                                            std::string& out_msg) {
     Json root = Json::object();
     root["version"] = 2;
-    root["generator"] = "FastRedirect v2.0.0";
+    root["generator"] = std::string("FastRedirect v") + FR_VERSION_STRING;
     root["count"] = static_cast<int>(entries.size());
     Json arr = Json::array();
 

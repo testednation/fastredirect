@@ -293,18 +293,31 @@ GlobalConfig GlobalConfig::load_for_current_process(const std::wstring& runtime_
     GlobalConfig cfg;
     // Search order:
     // 1. Explicit FR_CONFIG_PATH env var
-    // 2. Local fastredirect.json beside target EXE
-    // 3. Global fastredirect.json beside fr_runtimeXX.dll
+    // 2. Local fastredirect.json beside target EXE (when target EXE is outside runtime_dir)
+    // 3. Per-user %LOCALAPPDATA%\FastRedirect\fastredirect.json (written by Live Tweaker & profile import)
+    // 4. Global fastredirect.json beside fr_runtimeXX.dll / CLI / GUI
     wchar_t env_cfg[MAX_PATH * 4] = {};
     if (GetEnvironmentVariableW(L"FR_CONFIG_PATH", env_cfg, static_cast<DWORD>(sizeof(env_cfg) / sizeof(wchar_t))) > 0) {
         if (load_from_file(env_cfg, cfg)) return cfg;
     }
 
     std::wstring exe_dir = get_directory_w(get_exe_path_w());
-    if (load_from_file(exe_dir + L"\\fastredirect.json", cfg)) return cfg;
+    bool same_as_runtime = !runtime_dir.empty() && to_lower_w(exe_dir) == to_lower_w(runtime_dir);
+    if (!same_as_runtime) {
+        if (load_from_file(exe_dir + L"\\fastredirect.json", cfg)) return cfg;
+    }
+
+    wchar_t appdata[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+    if (n > 0 && n < MAX_PATH - 32) {
+        std::wstring user_cfg = std::wstring(appdata, n) + L"\\FastRedirect\\fastredirect.json";
+        if (file_exists_w(user_cfg) && load_from_file(user_cfg, cfg)) return cfg;
+    }
 
     if (!runtime_dir.empty()) {
         if (load_from_file(runtime_dir + L"\\fastredirect.json", cfg)) return cfg;
+    } else {
+        if (load_from_file(exe_dir + L"\\fastredirect.json", cfg)) return cfg;
     }
 
     return cfg;

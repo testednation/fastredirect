@@ -92,6 +92,11 @@ DosDelegateResult launch_legacy_16bit(const std::wstring& exe_path,
         L"C:\\otvdm\\otvdmw.exe",
         L"C:\\otvdm\\otvdm.exe",
         L"C:\\Program Files\\otvdm\\otvdmw.exe",
+        L"C:\\Program Files\\otvdm\\otvdm.exe",
+        L"C:\\Program Files\\StarInstaller\\WineVDM\\otvdmw.exe",
+        L"C:\\Program Files\\StarInstaller\\WineVDM\\otvdm.exe",
+        L"C:\\Program Files (x86)\\StarInstaller\\WineVDM\\otvdmw.exe",
+        L"C:\\Program Files (x86)\\StarInstaller\\WineVDM\\otvdm.exe",
         runtime_dir + L"\\otvdmw.exe"
     });
     if (otvdm.empty()) {

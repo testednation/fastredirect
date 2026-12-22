@@ -295,6 +295,19 @@ int main() {
         // Companion auto-detection test
         auto comps = fr::Integrations::detect_companions(cfg, self_dir);
         CHECK(comps.size() >= 8, "Companion auto-discovery checked all 8 ecosystem integrations");
+
+        // v2.0.2: FR_CONFIG_PATH precedence & per-user config loader test
+        {
+            std::wstring env_cfg_file = std::wstring(tmp_dir) + L"fr_test_env_cfg.json";
+            fr::GlobalConfig test_cfg;
+            test_cfg.defaults.fps_limit = 77;
+            CHECK(test_cfg.save_to_file(env_cfg_file), "Saved temporary FR_CONFIG_PATH JSON");
+            SetEnvironmentVariableW(L"FR_CONFIG_PATH", env_cfg_file.c_str());
+            auto loaded_env = fr::GlobalConfig::load_for_current_process(self_dir);
+            SetEnvironmentVariableW(L"FR_CONFIG_PATH", nullptr);
+            DeleteFileW(env_cfg_file.c_str());
+            CHECK(loaded_env.defaults.fps_limit == 77, "GlobalConfig::load_for_current_process honored FR_CONFIG_PATH");
+        }
     }
 
     std::printf("Total failures: %d\n", g_failures);

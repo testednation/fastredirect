@@ -21,7 +21,7 @@ namespace {
 
 void print_usage() {
     std::printf(
-        "FastRedirect v2.0.0 — Legacy Win32/DOS/Console GPU & Modern Styling Patcher/Wrapper\n"
+        "FastRedirect v" FR_VERSION_STRING " — Legacy Win32/DOS/Console GPU & Modern Styling Patcher/Wrapper\n"
         "Usage:\n"
         "  fastredirect info\n"
         "  fastredirect inspect <exe> [--json]\n"
@@ -55,7 +55,7 @@ int cmd_info() {
     os.ensure_shell_loaded();
     os.ensure_graphics_loaded();
 
-    std::printf("FastRedirect CLI v2.0.0 (%d-bit)\n", static_cast<int>(sizeof(void*) * 8));
+    std::printf("FastRedirect CLI v" FR_VERSION_STRING " (%d-bit)\n", static_cast<int>(sizeof(void*) * 8));
     std::printf("  Host OS          : %s (%lu.%lu build %lu, %s)\n",
                 os.tier_name(),
                 static_cast<unsigned long>(os.version.major),

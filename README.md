@@ -72,7 +72,7 @@ Prebuilt releases are published on the [GitLab Releases](https://gitlab.com/ibay
 
 ## Building from Source
 
-Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **Ninja** (e.g. `w64devkit`). Building the installer also uses **Inno Setup 6 or 7** (`ISCC.exe`).
+Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **Ninja** (e.g. `w64devkit` in `C:\tools\w64devkit` plus portable `cmake` in `C:\tools\cmake` and `ninja` in `C:\tools\ninja`, all auto-detected by `build.ps1`). Building the installer also uses **Inno Setup 6 or 7** (`ISCC.exe`).
 
 ```powershell
 # Build both x64 (subsystem 5.02) and x86 (subsystem 5.01) and stage into dist/
@@ -82,7 +82,7 @@ Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **N
 .\tests\verify_all.ps1
 
 # Build Inno Setup unified installer + Portable ZIP + SHA256SUMS.txt into release/
-.\scripts\package_release.ps1 -Version 2.0.0
+.\scripts\package_release.ps1 -Version 2.0.2
 ```
 
 Staged binaries in `dist/`:
@@ -198,6 +198,15 @@ Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Win
   }
 }
 ```
+
+---
+
+## What's New in v2.0.2
+
+- **User Config Persistence Fix**: `GlobalConfig::load_for_current_process()` now loads `%LOCALAPPDATA%\FastRedirect\fastredirect.json` (saved by the Live Tweaker `[S]` key and `fastredirect profile import`) while preserving `FR_CONFIG_PATH` and per-app config precedence; FastRedirect Studio also falls back to `%LOCALAPPDATA%\FastRedirect\fastredirect.json` when installed in a read-only directory.
+- **Strict Bitness Matching for UltraView2 Bridge**: `fastredirect ultraview <exe>` now verifies PE architecture (`32-bit` vs `64-bit`) for every candidate DLL before copying so 64-bit `WebView2Loader.dll` is never copied beside 32-bit executables, and recognizes UltraView2 CEF/Runtime installations (`libcef.dll` / `UltraViewRuntime.exe`).
+- **StarInstaller Ecosystem Auto-Discovery**: Automatically detects `otvdm` (`StarInstaller\WineVDM\otvdmw.exe`) and `dgVoodoo2` (`StarInstaller\XPGameFixes\dgVoodoo2`) in both `info` diagnostics and 16-bit Win16 delegation.
+- **Portable Build & Verification Scripts**: `build.ps1` auto-discovers `w64devkit`, `CMake`, and `Ninja` under `C:\tools`, `verify_all.ps1` resolves `objdump.exe` dynamically and validates 32-bit UltraView2 bitness safety, and all CLI/catalog/installer/packaging version strings are unified under `v2.0.2`.
 
 ---
 
