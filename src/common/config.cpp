@@ -136,6 +136,7 @@ Json profile_to_json(const AppProfile& p) {
     j["console_font_size"] = p.console_font_size;
     j["console_crt_shader"] = p.console_crt_shader;
     j["use_myterms_console"] = p.use_myterms_console;
+    j["cpu_isa_redirect"] = to_string(p.cpu_isa_redirect);
     return j;
 }
 
@@ -170,6 +171,7 @@ void apply_profile_json(const Json& j, AppProfile& p) {
     if (j.has("console_font_size")) p.console_font_size = j.get("console_font_size").as_int(p.console_font_size);
     if (j.has("console_crt_shader")) p.console_crt_shader = j.get("console_crt_shader").as_bool(p.console_crt_shader);
     if (j.has("use_myterms_console")) p.use_myterms_console = j.get("use_myterms_console").as_bool(p.use_myterms_console);
+    if (j.has("cpu_isa_redirect")) p.cpu_isa_redirect = parse_cpu_isa_redirect(j.get("cpu_isa_redirect").as_string("auto"));
 }
 
 void apply_env_overrides(AppProfile& p) {
@@ -217,6 +219,11 @@ void apply_env_overrides(AppProfile& p) {
     }
     if (GetEnvironmentVariableA("FR_LAYOUT_MODE", buf, sizeof(buf)) > 0) {
         p.layout_mode = to_lower_a(buf);
+    }
+    if (GetEnvironmentVariableA("FR_CPU_ISA_REDIRECT", buf, sizeof(buf)) > 0) {
+        p.cpu_isa_redirect = parse_cpu_isa_redirect(buf);
+    } else if (GetEnvironmentVariableA("FR_AVX_REDIRECT", buf, sizeof(buf)) > 0) {
+        p.cpu_isa_redirect = parse_cpu_isa_redirect(buf);
     }
 }
 

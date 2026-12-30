@@ -34,6 +34,9 @@ bool set_optional_env_vars(const LaunchOptions& opts) {
         std::snprintf(fbuf, sizeof(fbuf), "%.2f", static_cast<double>(opts.env_font_scale));
         SetEnvironmentVariableA("FR_FONT_SCALE", fbuf);
     }
+    if (!opts.env_cpu_isa_redirect.empty()) {
+        SetEnvironmentVariableA("FR_CPU_ISA_REDIRECT", opts.env_cpu_isa_redirect.c_str());
+    }
     return true;
 }
 

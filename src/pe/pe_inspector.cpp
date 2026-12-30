@@ -82,6 +82,16 @@ Json PeInspectionResult::to_json() const {
     j["uses_gdi"] = uses_gdi;
     j["uses_modern_gpu"] = uses_modern_gpu;
     j["legacy_score"] = legacy_score;
+    Json isa = Json::object();
+    isa["summary"] = cpu_isa.summary();
+    isa["avx"] = cpu_isa.uses_avx;
+    isa["avx2"] = cpu_isa.uses_avx2;
+    isa["fma"] = cpu_isa.uses_fma;
+    isa["bmi"] = cpu_isa.uses_bmi;
+    isa["f16c"] = cpu_isa.uses_f16c;
+    isa["sse4"] = cpu_isa.uses_sse4;
+    isa["vex_count"] = static_cast<int>(cpu_isa.vex_instruction_count);
+    j["cpu_isa"] = std::move(isa);
     Json imp = Json::array();
     for (const auto& s : imports) imp.push_back(s);
     j["imports"] = std::move(imp);
@@ -306,6 +316,27 @@ PeInspectionResult inspect_binary(const std::wstring& path) {
         if (std::memcmp(secs[i].Name, ".fredir", 7) == 0) {
             res.is_already_patched = true;
         }
+        bool is_exec = (secs[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0 ||
+                       (std::memcmp(secs[i].Name, ".text", 5) == 0);
+        if (is_exec && secs[i].SizeOfRawData >= 16 &&
+            static_cast<size_t>(secs[i].PointerToRawData) + secs[i].SizeOfRawData <= data.size()) {
+            auto sec_isa = scan_code_isa(data.data() + secs[i].PointerToRawData,
+                                         secs[i].SizeOfRawData, res.bits == 64);
+            res.cpu_isa.uses_avx  |= sec_isa.uses_avx;
+            res.cpu_isa.uses_avx2 |= sec_isa.uses_avx2;
+            res.cpu_isa.uses_fma  |= sec_isa.uses_fma;
+            res.cpu_isa.uses_bmi  |= sec_isa.uses_bmi;
+            res.cpu_isa.uses_f16c |= sec_isa.uses_f16c;
+            res.cpu_isa.uses_sse4 |= sec_isa.uses_sse4;
+            res.cpu_isa.vex_instruction_count += sec_isa.vex_instruction_count;
+            res.cpu_isa.vex256_instruction_count += sec_isa.vex256_instruction_count;
+            res.cpu_isa.fma_instruction_count += sec_isa.fma_instruction_count;
+            res.cpu_isa.bmi_instruction_count += sec_isa.bmi_instruction_count;
+        }
+    }
+    if (res.cpu_isa.uses_avx || res.cpu_isa.uses_avx2 || res.cpu_isa.uses_fma || res.cpu_isa.uses_bmi) {
+        res.reasons.push_back("Uses newer CPU instructions: " + res.cpu_isa.summary() +
+                              " (redirectable to SSE via --avx-redirect)");
     }
 
     // Parse imported DLLs

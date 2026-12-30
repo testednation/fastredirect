@@ -3,6 +3,7 @@
 
 #include "fastredirect/common.h"
 #include "fastredirect/config.h"
+#include "fastredirect/cpu_isa_redirect.h"
 #include "fastredirect/dpi_mapper.h"
 #include "fastredirect/gdi_translator.h"
 #include "fastredirect/layout_engine.h"
@@ -415,6 +416,35 @@ HFONT WINAPI hook_CreateFontIndirectA(const LOGFONTA* lplf) {
     return orig_CreateFontIndirectA(lplf);
 }
 
+using PfnIsProcessorFeaturePresent = BOOL(WINAPI*)(DWORD);
+using PfnGetEnabledXStateFeatures  = DWORD64(WINAPI*)();
+
+PfnIsProcessorFeaturePresent orig_IsProcessorFeaturePresent = nullptr;
+PfnGetEnabledXStateFeatures  orig_GetEnabledXStateFeatures  = nullptr;
+
+BOOL WINAPI hook_IsProcessorFeaturePresent(DWORD feature) {
+    // Report emulated ISA tiers as available when AVX-to-SSE spoofing is active:
+    // 13=SSE3, 17=XSAVE, 36=SSSE3, 37=SSE4.1, 38=SSE4.2, 39=AVX, 40=AVX2
+    if (CpuIsaRedirect::instance().is_spoofing()) {
+        switch (feature) {
+            case 13: case 17: case 36: case 37: case 38: case 39: case 40:
+                return TRUE;
+            default:
+                break;
+        }
+    }
+    return orig_IsProcessorFeaturePresent ? orig_IsProcessorFeaturePresent(feature) : FALSE;
+}
+
+DWORD64 WINAPI hook_GetEnabledXStateFeatures() {
+    DWORD64 base = orig_GetEnabledXStateFeatures ? orig_GetEnabledXStateFeatures() : 0x03ull;
+    if (CpuIsaRedirect::instance().is_spoofing()) {
+        // XSTATE_MASK_LEGACY_FLOATING_POINT (0x1) | XSTATE_MASK_LEGACY_SSE (0x2) | XSTATE_MASK_AVX (0x4)
+        return base | 0x07ull;
+    }
+    return base;
+}
+
 template <typename Fn>
 void create_api_hook(LPCWSTR mod_name, LPCSTR proc_name, Fn detour, Fn* orig) {
     MH_CreateHookApi(mod_name, proc_name, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(orig));
@@ -426,6 +456,9 @@ void runtime_install_hooks(const AppProfile& profile) {
     if (g_hooks_installed) return;
     g_profile = profile;
 
+    // Arm AVX/AVX2-to-SSE CPU ISA Redirect BEFORE app entry point / CRT __isa_available_init runs
+    bool avx_active = CpuIsaRedirect::instance().install(g_profile.cpu_isa_redirect);
+
     DpiMapper::instance().init_process(g_profile);
     ThemeEngine::instance().set_theme_pack(g_profile.theme_pack);
     GdiTranslator::instance().configure(g_profile);
@@ -433,6 +466,28 @@ void runtime_install_hooks(const AppProfile& profile) {
     if (MH_Initialize() != MH_OK) {
         log_msg(LogLevel::Error, "hooks", "MH_Initialize failed!");
         return;
+    }
+
+    // CPU ISA feature API hooks (when AVX-to-SSE spoofing is active)
+    if (avx_active && CpuIsaRedirect::instance().is_spoofing()) {
+        HMODULE hkbase = GetModuleHandleW(L"kernelbase.dll");
+        if (hkbase && GetProcAddress(hkbase, "IsProcessorFeaturePresent")) {
+            create_api_hook(L"kernelbase.dll", "IsProcessorFeaturePresent",
+                            &hook_IsProcessorFeaturePresent, &orig_IsProcessorFeaturePresent);
+        } else {
+            create_api_hook(L"kernel32.dll", "IsProcessorFeaturePresent",
+                            &hook_IsProcessorFeaturePresent, &orig_IsProcessorFeaturePresent);
+        }
+        if (hkbase && GetProcAddress(hkbase, "GetEnabledXStateFeatures")) {
+            create_api_hook(L"kernelbase.dll", "GetEnabledXStateFeatures",
+                            &hook_GetEnabledXStateFeatures, &orig_GetEnabledXStateFeatures);
+        } else {
+            HMODULE hk32 = GetModuleHandleW(L"kernel32.dll");
+            if (hk32 && GetProcAddress(hk32, "GetEnabledXStateFeatures")) {
+                create_api_hook(L"kernel32.dll", "GetEnabledXStateFeatures",
+                                &hook_GetEnabledXStateFeatures, &orig_GetEnabledXStateFeatures);
+            }
+        }
     }
 
     // USER32 hooks
@@ -467,13 +522,14 @@ void runtime_install_hooks(const AppProfile& profile) {
     g_hooks_installed = true;
 
     log_msg(LogLevel::Info, "hooks",
-            "Installed Win32/GDI hooks (backend=%s, theme=%s, backdrop=%s, smart_dark=%s, dpi=%s, memdc=%d, fonts=%d, ui_scale=%.2f, font_scale=%.2f, resize_dlg=%d, fps=%d, xp_chrome=%d)",
+            "Installed Win32/GDI hooks (backend=%s, theme=%s, backdrop=%s, smart_dark=%s, dpi=%s, memdc=%d, fonts=%d, ui_scale=%.2f, font_scale=%.2f, resize_dlg=%d, fps=%d, xp_chrome=%d, avx_redirect=%s[%s])",
             to_string(g_profile.backend), to_string(g_profile.theme_pack), to_string(g_profile.backdrop),
             to_string(g_profile.smart_dark), to_string(g_profile.dpi_mode),
             g_profile.memdc_vector_replay ? 1 : 0, g_profile.modernize_fonts ? 1 : 0,
             static_cast<double>(g_profile.ui_scale), static_cast<double>(g_profile.font_scale),
             g_profile.resizable_dialogs ? 1 : 0, g_profile.fps_limit,
-            g_profile.force_xp_chrome ? 1 : 0);
+            g_profile.force_xp_chrome ? 1 : 0,
+            to_string(g_profile.cpu_isa_redirect), avx_active ? "active" : "idle");
 }
 
 namespace {
@@ -519,6 +575,7 @@ void runtime_uninstall_hooks() {
     g_hooks_installed = false;
     MH_DisableHook(MH_ALL_HOOKS);
     MH_Uninitialize();
+    CpuIsaRedirect::instance().uninstall();
     GdiTranslator::instance().shutdown();
     LayoutEngine::instance().shutdown();
     ThemeEngine::instance().shutdown();

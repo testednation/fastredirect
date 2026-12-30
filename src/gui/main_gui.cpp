@@ -159,6 +159,7 @@ enum ControlIds : int {
     IDC_CFG_CHK_MODFONTS,
     IDC_CFG_CHK_RESIZEDLG,
     IDC_CFG_CHK_WATCH,
+    IDC_CFG_AVX_REDIRECT,
     IDC_CFG_BTN_SAVE,
     IDC_CFG_BTN_RELOAD,
     IDC_CFG_BTN_EXPORT_PROF,
@@ -277,6 +278,7 @@ struct StudioApp {
     HWND cfg_modfonts = nullptr;
     HWND cfg_resizedlg = nullptr;
     HWND cfg_watch = nullptr;
+    HWND cfg_avx_redirect = nullptr;
 
     std::vector<fr::CompanionInfo> companions;
     fr::ProgramWatcher watcher;
@@ -606,6 +608,11 @@ struct StudioApp {
         SendMessageW(cfg_modfonts,   BM_SETCHECK, d.modernize_fonts ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_resizedlg,  BM_SETCHECK, d.resizable_dialogs ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(cfg_watch,      BM_SETCHECK, config.watch_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+        int avx_i = 0;
+        if (d.cpu_isa_redirect == fr::CpuIsaRedirectMode::Off) avx_i = 1;
+        else if (d.cpu_isa_redirect == fr::CpuIsaRedirectMode::Emulate) avx_i = 2;
+        else if (d.cpu_isa_redirect == fr::CpuIsaRedirectMode::EmulateAndSpoof) avx_i = 3;
+        SendMessageW(cfg_avx_redirect, CB_SETCURSEL, avx_i, 0);
     }
 
     void save_controls_to_config() {
@@ -641,6 +648,11 @@ struct StudioApp {
         d.modernize_fonts = SendMessageW(cfg_modfonts, BM_GETCHECK, 0, 0) == BST_CHECKED;
         d.resizable_dialogs = SendMessageW(cfg_resizedlg, BM_GETCHECK, 0, 0) == BST_CHECKED;
         config.watch_enabled = SendMessageW(cfg_watch, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        int avx_sel = static_cast<int>(SendMessageW(cfg_avx_redirect, CB_GETCURSEL, 0, 0));
+        if (avx_sel == 1) d.cpu_isa_redirect = fr::CpuIsaRedirectMode::Off;
+        else if (avx_sel == 2) d.cpu_isa_redirect = fr::CpuIsaRedirectMode::Emulate;
+        else if (avx_sel == 3) d.cpu_isa_redirect = fr::CpuIsaRedirectMode::EmulateAndSpoof;
+        else d.cpu_isa_redirect = fr::CpuIsaRedirectMode::Auto;
 
         if (config.save_to_file(config_path)) {
             set_status(L"Saved configuration to " + config_path);
@@ -786,6 +798,7 @@ struct StudioApp {
         MoveWindow(cfg_modfonts,   rx + S(240), cy,         S(210), S(22), TRUE);
         MoveWindow(cfg_resizedlg,  rx + S(240), cy + S(24), S(210), S(22), TRUE);
         MoveWindow(cfg_watch,      rx + S(240), cy + S(48), S(210), S(22), TRUE);
+        MoveWindow(cfg_avx_redirect, rx + S(240), cy + S(102), S(210), S(160), TRUE);
 
         int emu_y = S(380);
         int path_w = std::max(S(240), cw - S(300));
@@ -1233,6 +1246,8 @@ void create_all_controls(HWND hwnd) {
     g_app.cfg_modfonts   = make_ctrl(2, L"BUTTON", L"Modernize Legacy Fonts",      BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_MODFONTS);
     g_app.cfg_resizedlg  = make_ctrl(2, L"BUTTON", L"Resizable Fixed Dialogs",     BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_RESIZEDLG);
     g_app.cfg_watch      = make_ctrl(2, L"BUTTON", L"Background Program Watcher",  BS_AUTOCHECKBOX, 0, IDC_CFG_CHK_WATCH);
+    g_app.cfg_avx_redirect = make_ctrl(2, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_CFG_AVX_REDIRECT);
+    add_combo_items(g_app.cfg_avx_redirect, {L"Auto (SSE CPUs)", L"Off", L"Emulate (#UD Trap)", L"Emulate + Spoof API"});
 
     make_btn(2, IDC_CFG_BTN_SAVE,        L"Save fastredirect.json", ButtonKind::Primary);
     make_btn(2, IDC_CFG_BTN_RELOAD,      L"Reload",                 ButtonKind::Secondary);
@@ -1502,23 +1517,27 @@ void paint_main_canvas(HWND hwnd, HDC hdc, int w, int h) {
         lbl(cx + g_app.S(18), cy + g_app.S(102), L"Smart-Dark Mode:");
         lbl(cx + g_app.S(18), cy + g_app.S(136), L"DPI Strategy:");
         lbl(cx + g_app.S(18), cy + g_app.S(170), L"Str / Thr / FPS:");
+        lbl(cx + g_app.S(664), cy + g_app.S(80), L"AVX/AVX2 -> SSE:");
         lbl(cx + g_app.S(18), g_app.S(380),      L"DOSBox-X Path:");
         lbl(cx + g_app.S(18), g_app.S(416),      L"otvdm / winevdm:");
     } else if (g_app.active_tab == 3) {
         RECT card = {cx, g_app.S(70), cx + cw, h - g_app.S(40)};
         draw_card(mem, card, L"Registered IFEO Applications (Requires Administrator)", g_app.res.font_semibold);
     } else if (g_app.active_tab == 4) {
-        RECT card1 = {cx, g_app.S(66), cx + cw, g_app.S(256)};
-        draw_card(mem, card1, L"Host Graphics & OS Capabilities (Zero Vista+ Static Imports)", g_app.res.font_semibold);
+        RECT card1 = {cx, g_app.S(66), cx + cw, g_app.S(258)};
+        draw_card(mem, card1, L"Host Graphics, CPU ISA & OS Capabilities (Zero Vista+ Static Imports)", g_app.res.font_semibold);
 
         auto& os = fr::OsLoader::instance();
         os.ensure_shell_loaded();
         os.ensure_graphics_loaded();
+        static fr::CpuIsaCapabilities s_cpu_caps = fr::detect_host_cpu_isa();
 
         struct CapRow { const wchar_t* name; std::wstring detail; bool ok; };
         std::vector<CapRow> rows = {
             {L"Host OS Tier", fr::utf8_to_wide(os.tier_name()) + L" (" + std::to_wstring(os.version.major) + L"." +
                               std::to_wstring(os.version.minor) + L" build " + std::to_wstring(os.version.build) + L")", true},
+            {L"Host CPU ISA / AVX->SSE", fr::utf8_to_wide(s_cpu_caps.summary()) +
+                              (s_cpu_caps.needs_avx_redirect() ? L" [AVX/AVX2->SSE VEH Ready]" : L" [Native AVX2+]"), true},
             {L"Win10/11 DirectComposition + D2D 1.1", os.has_dcomp_d2d() ? L"Available (Hardware / WARP)" : L"Unavailable", os.has_dcomp_d2d()},
             {L"Win7 Direct2D 1.0 + DirectWrite",      os.has_d2d_win7()  ? L"Available (GDI Interop)" : L"Unavailable", os.has_d2d_win7()},
             {L"XP SP3+ Direct3D 9 / 9Ex Backend",     os.has_d3d9()      ? L"Available (D3D9Ex + XP D3D9)" : L"Unavailable", os.has_d3d9()},
@@ -1526,7 +1545,7 @@ void paint_main_canvas(HWND hwnd, HDC hdc, int w, int h) {
                                                       std::wstring(os.pD3DCompile ? L"GPU Smart-Dark Shader" : L"CPU Shader"), os.has_dwm_mica()}
         };
 
-        int y = g_app.S(106);
+        int y = g_app.S(102);
         for (const auto& r : rows) {
             SelectObject(mem, g_app.res.font_semibold);
             SetTextColor(mem, Palette::TextPrimary);
@@ -1545,7 +1564,7 @@ void paint_main_canvas(HWND hwnd, HDC hdc, int w, int h) {
             SetTextColor(mem, Palette::TextMuted);
             RECT dr = {cx + g_app.S(358), y, cx + cw - g_app.S(16), y + g_app.S(20)};
             DrawTextW(mem, r.detail.c_str(), -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            y += g_app.S(26);
+            y += g_app.S(24);
         }
 
         // Companion Integrations card (2-column grid + inline installer row)

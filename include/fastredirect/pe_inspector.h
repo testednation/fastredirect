@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fastredirect/common.h"
+#include "fastredirect/cpu_isa_redirect.h"
 #include "fastredirect/json.h"
 #include <string>
 #include <vector>
@@ -55,6 +56,7 @@ struct PeInspectionResult {
     bool has_proxy_deployed = false;
 
     int legacy_score = 0; // 0..100
+    BinaryIsaInfo cpu_isa;
     std::vector<std::string> imports;
     std::vector<std::string> reasons;
     std::string manifest_xml;

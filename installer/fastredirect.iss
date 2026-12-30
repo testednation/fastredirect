@@ -2,7 +2,7 @@
 ; Installs x64 + x86 runtime/proxy/injector support on 64-bit Windows, or native x86 on 32-bit Windows.
 
 #ifndef AppVersion
-  #define AppVersion "2.2.0"
+  #define AppVersion "2.3.0"
 #endif
 
 [Setup]

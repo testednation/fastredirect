@@ -400,6 +400,43 @@ int main() {
             }
             CHECK(has_lotus, "Lotus 1-2-3 community preset present with ui_scale + resizable_dialogs");
         }
+
+        // 12. CPU ISA Redirect (AVX/AVX2/FMA3/BMI1/BMI2/F16C/SSE4/XGETBV -> SSE)
+        {
+            auto host_isa = fr::detect_host_cpu_isa();
+            CHECK(host_isa.sse && host_isa.sse2 && !host_isa.vendor.empty(),
+                  "Host CPU ISA detected cleanly via CPUID");
+
+            std::string emu_report;
+            CHECK(fr::AvxEmulator::run_self_test(&emu_report),
+                  "AvxEmulator self-test passed (AVX, AVX2, FMA3, BMI1/2, F16C, Gathers, SSE4, XGETBV)");
+
+            // Config roundtrip for cpu_isa_redirect
+            fr::AppProfile p_avx;
+            p_avx.cpu_isa_redirect = fr::CpuIsaRedirectMode::EmulateAndSpoof;
+            auto pj = p_avx.to_json();
+            auto p_rt = fr::AppProfile::from_json(pj);
+            CHECK(p_rt.cpu_isa_redirect == fr::CpuIsaRedirectMode::EmulateAndSpoof,
+                  "AppProfile cpu_isa_redirect JSON roundtrip matched");
+
+            // Static PE AVX2/FMA/BMI detection on avx2_sample_appXX.exe
+            std::wstring avx_sample = self_dir + (kBits == 64 ? L"\\avx2_sample_app64.exe" : L"\\avx2_sample_app32.exe");
+            if (fr::file_exists_w(avx_sample)) {
+                auto avx_info = fr::inspect_binary(avx_sample);
+                CHECK(avx_info.valid && avx_info.cpu_isa.uses_avx && avx_info.cpu_isa.uses_avx2,
+                      "PE inspector detected AVX + AVX2 instructions in avx2_sample_app");
+                CHECK(avx_info.cpu_isa.uses_fma && avx_info.cpu_isa.uses_bmi,
+                      "PE inspector detected FMA3 + BMI instructions in avx2_sample_app");
+
+                fr::UltraFindEntry ae;
+                ae.info = avx_info;
+                ae.lower_name = (kBits == 64) ? "avx2_sample_app64.exe" : "avx2_sample_app32.exe";
+                ae.lower_path = ae.lower_name;
+                std::vector<fr::UltraFindEntry> avec = {ae};
+                auto q_avx = fr::UltraSearchEngine::query(avec, "isa:avx2");
+                CHECK(q_avx.matched_indices.size() == 1, "UltraSearch isa:avx2 filter matched AVX2 binary");
+            }
+        }
     }
 
     std::printf("Total failures: %d\n", g_failures);

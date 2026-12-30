@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fastredirect/common.h"
+#include "fastredirect/cpu_isa_redirect.h"
 #include "fastredirect/json.h"
 #include <map>
 #include <string>
@@ -81,6 +82,9 @@ struct AppProfile {
     int console_font_size = 15;
     bool console_crt_shader = false;
     bool use_myterms_console = false;
+
+    // CPU ISA Redirect (AVX/AVX2/FMA/BMI/F16C/SSE4 -> SSE software emulation on older CPUs)
+    CpuIsaRedirectMode cpu_isa_redirect = CpuIsaRedirectMode::Auto;
 
     Json to_json() const;
     static AppProfile from_json(const Json& j);

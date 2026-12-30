@@ -23,7 +23,8 @@ enum class TermKind {
     Imports,
     Framework,
     Signed,
-    Gdi
+    Gdi,
+    Isa
 };
 
 struct ParsedTerm {
@@ -181,6 +182,8 @@ std::vector<ParsedTerm> parse_query(const std::string& q) {
             t.kind = TermKind::Signed; t.values = split_pipes(tok.substr(7));
         } else if (tok.rfind("gdi:", 0) == 0) {
             t.kind = TermKind::Gdi; t.values = split_pipes(tok.substr(4));
+        } else if (tok.rfind("isa:", 0) == 0 || tok.rfind("cpu:", 0) == 0) {
+            t.kind = TermKind::Isa; t.values = split_pipes(tok.substr(4));
         } else {
             t.kind = TermKind::FreeText;
             t.values = split_pipes(tok);
@@ -285,6 +288,18 @@ bool eval_term(const UltraFindEntry& e, const ParsedTerm& t) {
         case TermKind::Gdi: {
             bool want = (!t.values.empty() && (t.values[0] == "yes" || t.values[0] == "true" || t.values[0] == "1"));
             hit = (info.uses_gdi == want);
+            break;
+        }
+        case TermKind::Isa: {
+            for (const auto& v : t.values) {
+                if (v == "avx" && (info.cpu_isa.uses_avx || info.cpu_isa.uses_avx2)) { hit = true; break; }
+                if (v == "avx2" && info.cpu_isa.uses_avx2) { hit = true; break; }
+                if ((v == "fma" || v == "fma3") && info.cpu_isa.uses_fma) { hit = true; break; }
+                if ((v == "bmi" || v == "bmi1" || v == "bmi2") && info.cpu_isa.uses_bmi) { hit = true; break; }
+                if (v == "f16c" && info.cpu_isa.uses_f16c) { hit = true; break; }
+                if (v == "sse4" && info.cpu_isa.uses_sse4) { hit = true; break; }
+                if (v == "any" && info.cpu_isa.requires_newer_than_sse2()) { hit = true; break; }
+            }
             break;
         }
     }

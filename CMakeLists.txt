@@ -70,6 +70,7 @@ add_library(fr_common STATIC
     src/common/config.cpp
     src/common/logger.cpp
     src/common/safety.cpp
+    src/common/cpu_isa_redirect.cpp
 )
 fr_apply_xp_flags(fr_common FALSE)
 target_link_libraries(fr_common PUBLIC kernel32 user32 advapi32)
@@ -126,6 +127,15 @@ target_link_libraries(hardcoded_white_app${FR_BITS} PRIVATE kernel32 user32 gdi3
 add_executable(legacy_console_app${FR_BITS} tests/samples/legacy_console_app.cpp)
 fr_apply_xp_flags(legacy_console_app${FR_BITS} FALSE)
 target_link_libraries(legacy_console_app${FR_BITS} PRIVATE kernel32)
+
+add_executable(avx2_sample_app${FR_BITS} tests/samples/avx2_sample_app.cpp)
+fr_apply_xp_flags(avx2_sample_app${FR_BITS} FALSE)
+if(MINGW)
+    target_compile_options(avx2_sample_app${FR_BITS} PRIVATE -mavx2 -mfma -mbmi -mbmi2 -mf16c)
+elseif(MSVC)
+    target_compile_options(avx2_sample_app${FR_BITS} PRIVATE /arch:AVX2)
+endif()
+target_link_libraries(avx2_sample_app${FR_BITS} PRIVATE kernel32)
 
 # Tiered GPU Backends + Theme Engine + Virtual-DPI + Layout Engine + Crash Watchdog (shared by runtime DLL, console renderer, and GUI)
 add_library(fr_engine STATIC

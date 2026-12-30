@@ -69,6 +69,9 @@ if (Test-Path "$root\build\x64\fastredirect.exe") {
     Copy-Item "$root\build\x64\legacy_gdi_app64.exe" "$dist\samples\" -Force
     Copy-Item "$root\build\x64\hardcoded_white_app64.exe" "$dist\samples\" -Force
     Copy-Item "$root\build\x64\legacy_console_app64.exe" "$dist\samples\" -Force
+    if (Test-Path "$root\build\x64\avx2_sample_app64.exe") {
+        Copy-Item "$root\build\x64\avx2_sample_app64.exe" "$dist\samples\" -Force
+    }
 }
 
 if (Test-Path "$root\build\x86\fastredirect32.exe") {
@@ -80,6 +83,9 @@ if (Test-Path "$root\build\x86\fastredirect32.exe") {
     Copy-Item "$root\build\x86\legacy_gdi_app32.exe" "$dist\samples\" -Force
     Copy-Item "$root\build\x86\hardcoded_white_app32.exe" "$dist\samples\" -Force
     Copy-Item "$root\build\x86\legacy_console_app32.exe" "$dist\samples\" -Force
+    if (Test-Path "$root\build\x86\avx2_sample_app32.exe") {
+        Copy-Item "$root\build\x86\avx2_sample_app32.exe" "$dist\samples\" -Force
+    }
 }
 
 if (Test-Path "$dist\fastredirect.exe") {

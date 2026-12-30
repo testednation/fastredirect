@@ -36,8 +36,10 @@ void print_usage() {
         "               [--theme win11_dark|mica_light|midnight_oled|solarized_dark|retro_aero|xp_luna_dark]\n"
         "               [--backdrop mica|mica_alt|acrylic|dark_solid|none]\n"
         "               [--smart-dark off|chrome_only|syscolor_only|syscolor_and_shader]\n"
+        "               [--avx-redirect off|auto|emulate|spoof] [--avx-spoof]\n"
         "               [--fps N] [--ui-scale N] [--font-scale N] [--resizable-dialogs] [--modern-fonts]\n"
         "               [--force-xp-chrome] [--auto-install-companion] [--hud] [--wait]\n"
+        "  fastredirect cpu-test              (verify AVX/AVX2/FMA/BMI/F16C/SSE4-to-SSE emulator)\n"
         "  fastredirect attach <pid | app.exe>  (hot-attach to already-running legacy app)\n"
         "  fastredirect try <pid | app.exe | --active> [--ui-scale N] [--font-scale N] [--modern-fonts] [--resizable-dialogs]\n"
         "  fastredirect make-permanent <exe> [--method proxy|patch|ifeo|watch]\n"
@@ -65,6 +67,7 @@ int cmd_info() {
     auto& os = fr::OsLoader::instance();
     os.ensure_shell_loaded();
     os.ensure_graphics_loaded();
+    auto cpu = fr::detect_host_cpu_isa();
 
     std::printf("FastRedirect CLI v" FR_VERSION_STRING " (%d-bit)\n", static_cast<int>(sizeof(void*) * 8));
     std::printf("  Host OS          : %s (%lu.%lu build %lu, %s)\n",
@@ -73,6 +76,14 @@ int cmd_info() {
                 static_cast<unsigned long>(os.version.minor),
                 static_cast<unsigned long>(os.version.build),
                 os.version.is_64bit_os ? "64-bit OS" : "32-bit OS");
+    std::printf("  Host CPU         : %s (%s)\n",
+                cpu.brand.empty() ? "Unknown x86/x64" : cpu.brand.c_str(),
+                cpu.vendor.c_str());
+    std::printf("  Host CPU ISA     : %s\n", cpu.summary().c_str());
+    std::printf("  AVX/AVX2->SSE    : %s\n",
+                cpu.needs_avx_redirect()
+                    ? "Recommended (host CPU lacks AVX/AVX2/FMA/BMI; VEH emulator ready)"
+                    : "Standby (host CPU supports AVX2/FMA/BMI natively; --avx-redirect emulate/spoof available)");
     std::printf("  DComp + D2D 1.1  : %s\n", os.has_dcomp_d2d() ? "Available" : "Unavailable");
     std::printf("  Direct2D (Win7)  : %s\n", os.has_d2d_win7() ? "Available" : "Unavailable");
     std::printf("  Direct3D 9 (XP+) : %s\n", os.has_d3d9() ? "Available" : "Unavailable");
@@ -118,6 +129,15 @@ int cmd_inspect(int argc, wchar_t** argv) {
     std::printf("File              : %s\n", fr::wide_to_utf8(r.path).c_str());
     std::printf("Classification    : %s (%d-bit)\n", fr::to_string(r.kind), r.bits);
     std::printf("Framework         : %s\n", fr::to_string(r.framework));
+    std::printf("CPU ISA Detected  : %s", r.cpu_isa.summary().c_str());
+    if (r.cpu_isa.vex_instruction_count > 0) {
+        std::printf(" (%u VEX, %u 256-bit, %u FMA, %u BMI)",
+                    r.cpu_isa.vex_instruction_count,
+                    r.cpu_isa.vex256_instruction_count,
+                    r.cpu_isa.fma_instruction_count,
+                    r.cpu_isa.bmi_instruction_count);
+    }
+    std::printf("\n");
     std::printf("Legacy Score      : %d / 100\n", r.legacy_score);
     std::printf("Subsystem Version : %u.%u\n", r.major_subsys_ver, r.minor_subsys_ver);
     std::printf("Manifest          : %s (DPI=%s, ComCtl32v6=%s)\n",
@@ -215,6 +235,10 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
             opts.env_ui_scale = static_cast<float>(_wtof(argv[++i]));
         } else if (a == L"--font-scale" && i + 1 < argc) {
             opts.env_font_scale = static_cast<float>(_wtof(argv[++i]));
+        } else if (a == L"--avx-redirect" && i + 1 < argc) {
+            opts.env_cpu_isa_redirect = fr::wide_to_utf8(argv[++i]);
+        } else if (a == L"--avx-spoof") {
+            opts.env_cpu_isa_redirect = "spoof";
         } else if (a == L"--auto-install-companion") {
             auto_install_comp = true;
         } else if (a == L"--hud") {
@@ -246,7 +270,19 @@ int cmd_launch(int argc, wchar_t** argv, bool ifeo_mode) {
         return dr.ok ? 0 : 1;
     }
 
-    if (info.valid && info.kind == fr::BinaryKind::Win32Console && !ifeo_mode) {
+    // If launching a console app with AVX/AVX2-to-SSE redirect explicitly enabled (or on an SSE-only CPU
+    // targeting an AVX binary), inject fr_runtime directly instead of diverting to the GPU console wrapper.
+    bool want_direct_avx_inject = false;
+    if (!opts.env_cpu_isa_redirect.empty()) {
+        auto m = fr::parse_cpu_isa_redirect(opts.env_cpu_isa_redirect);
+        if (m == fr::CpuIsaRedirectMode::Emulate || m == fr::CpuIsaRedirectMode::EmulateAndSpoof) {
+            want_direct_avx_inject = true;
+        }
+    } else if (info.valid && info.cpu_isa.requires_newer_than_sse2() && fr::detect_host_cpu_isa().needs_avx_redirect()) {
+        want_direct_avx_inject = true;
+    }
+
+    if (info.valid && info.kind == fr::BinaryKind::Win32Console && !ifeo_mode && !want_direct_avx_inject) {
         auto cfg = fr::GlobalConfig::load_for_current_process(opts.runtime_dir);
         fr::ConsoleRunOptions copts;
         copts.exe_path = opts.exe_path;
@@ -980,6 +1016,17 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("Crash-Watchdog state cleared%s.\n",
                     target.empty() ? " for all apps" : (" for " + fr::wide_to_utf8(target)).c_str());
         return 0;
+    }
+    if (cmd == L"cpu-test") {
+        auto cpu = fr::detect_host_cpu_isa();
+        std::printf("FastRedirect CPU ISA Redirect Self-Test (%d-bit)\n", static_cast<int>(sizeof(void*) * 8));
+        std::printf("  Host CPU : %s (%s)\n",
+                    cpu.brand.empty() ? "Unknown" : cpu.brand.c_str(), cpu.vendor.c_str());
+        std::printf("  Host ISA : %s\n\n", cpu.summary().c_str());
+        std::string report;
+        bool ok = fr::AvxEmulator::run_self_test(&report);
+        std::printf("%s", report.c_str());
+        return ok ? 0 : 1;
     }
 
     print_usage();

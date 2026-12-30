@@ -24,6 +24,7 @@ struct LaunchOptions {
     bool env_resizable_dialogs = false;
     float env_ui_scale = 0.0f;   // > 0 sets FR_UI_SCALE
     float env_font_scale = 0.0f; // > 0 sets FR_FONT_SCALE
+    std::string env_cpu_isa_redirect; // Optional FR_CPU_ISA_REDIRECT override (off|auto|emulate|spoof)
 };
 
 struct ActiveWindowTarget {

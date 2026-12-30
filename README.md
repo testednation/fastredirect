@@ -55,6 +55,10 @@
   - **Self-Updater (`fastredirect update [--download] [--installer]`)**: checks GitLab Releases against `FR_VERSION_STRING` and downloads matching portable/installer packages inline.
   - **StarLauncher & StarDesktop Catalog Export (`fastredirect export-catalog <out.json>`)**: exports structured JSON with direct launch commands and `fastredirect://` URIs.
   - **Cascading Explorer Context Submenu (`fastredirect shell register-menu`)**, **`fastredirect://` Custom URI Protocol (`register-uri`)**, **Modernized Desktop Shortcut Creator (`fastredirect shortcut <exe>`)** inheriting target app icons, and **Shareable `.frprofile.json` Profiles** with built-in Community Classic Presets.
+- **AVX / AVX2 / FMA3 / BMI1 / BMI2 / F16C / SSE4-to-SSE CPU ISA Redirect (`--avx-redirect`)**:
+  - Lets modern Windows programs (`x64` & `x86`) compiled for newer CPUs (`AVX`, `AVX2`, `FMA3`, `BMI1`, `BMI2`, `F16C`, `POPCNT`, `LZCNT`, `TZCNT`, `MOVBE`, `SSE4.1`, `SSE4.2`, `XGETBV`) run on older SSE-only processors via a zero-overhead Windows Vectored Exception Handler (`#UD` trap -> per-thread 256-bit `YMM` state + software/SSE instruction emulation, zero Vista+ static imports).
+  - Modes: `auto` (arms automatically when host CPU lacks AVX/AVX2/FMA/BMI), `off`, `emulate` (`#UD` trap + `XGETBV`), and `spoof` (`--avx-spoof`, also hooks `IsProcessorFeaturePresent` & `GetEnabledXStateFeatures` so apps checking Windows CPU feature APIs don't abort at startup).
+  - Static PE ISA scanner (`fastredirect inspect <exe>` & UltraSearch `isa:avx|avx2|fma|bmi|f16c|sse4`) identifies binaries using newer CPU extensions, and `fastredirect cpu-test` verifies the emulator on any machine.
 - **Live Process Hot-Attach (`fastredirect attach`), GPU HUD (`--hud`), Global Hotkey (`Ctrl+Alt+F`), System Tray (`--tray`) & Multi-Select Batch Ops**.
 
 ---
@@ -94,7 +98,7 @@ Requires **MinGW-w64 (MSVCRT ABI, `i686` + `x86_64`)**, **CMake 3.16+**, and **N
 .\tests\verify_all.ps1
 
 # Build Inno Setup unified installer + Portable ZIP + SHA256SUMS.txt into release/
-.\scripts\package_release.ps1 -Version 2.2.0
+.\scripts\package_release.ps1 -Version 2.3.0
 ```
 
 Staged binaries in `dist/`:
@@ -132,6 +136,12 @@ Staged binaries in `dist/`:
 
 # Launch with Lotus-style UI Zoom, Font Scale, Resizable Dialogs, Modern Fonts & HUD
 .\dist\fastredirect.exe launch .\dist\samples\legacy_gdi_app32.exe --ui-scale 1.35 --font-scale 1.20 --modern-fonts --resizable-dialogs --hud
+
+# Run a newer AVX/AVX2/FMA3/BMI2 program on an older SSE-only processor
+.\dist\fastredirect.exe inspect .\dist\samples\avx2_sample_app64.exe
+.\dist\fastredirect.exe launch .\dist\samples\avx2_sample_app64.exe --avx-redirect spoof --wait
+.\dist\fastredirect.exe cpu-test
+.\dist\fastredirect.exe ultrasearch "isa:avx2|fma"
 
 # Try FastRedirect on-the-fly on an active or running window, then lock it in permanently!
 .\dist\fastredirect.exe try --active --ui-scale 1.35 --modern-fonts --resizable-dialogs
@@ -234,7 +244,13 @@ Launch `dist\fastredirect_ui.exe` (or `dist\fastredirect_ui32.exe` on 32-bit Win
 
 ---
 
-## What's New in v2.2.0
+## What's New in v2.3.0
+
+- **AVX / AVX2 / FMA3 / BMI1 / BMI2 / F16C / SSE4-to-SSE CPU ISA Redirect (`CpuIsaRedirect`)**: Added a zero-overhead Windows Vectored Exception Handler (`#UD` trap → per-thread 256-bit `YMM` state + software/SSE instruction emulator) so modern `x64` and `x86` executables compiled for newer CPUs (`AVX`, `AVX2`, `FMA3`, `BMI1/2`, `F16C`, `POPCNT`, `LZCNT`, `TZCNT`, `MOVBE`, `SSE4.1/4.2`, `XGETBV`) can run on older SSE-only processors with zero Vista+ static imports.
+- **CPU Feature API Spoofing (`--avx-redirect spoof` / `--avx-spoof`)**: Optional MinHook detours for `IsProcessorFeaturePresent` and `GetEnabledXStateFeatures` so apps checking Windows CPU feature APIs proceed cleanly into the AVX-to-SSE translator instead of aborting at startup.
+- **Static PE ISA Scanner, UltraSearch `isa:` Filter, `cpu-test` & Studio UI**: Added executable-section AVX/AVX2/FMA/BMI/F16C/SSE4 detection to `fastredirect inspect` and `ultrasearch "isa:avx2|fma"`, a built-in `fastredirect cpu-test` self-test command, `AVX/AVX2 -> SSE` config selector and Host CPU ISA diagnostics in FastRedirect Studio, and `avx2_sample_app32/64.exe` verification samples.
+
+### v2.2.0
 
 - **Lotus-Style UI & Font Resizer (`LayoutEngine`)**: Added `--ui-scale` (arbitrary GPU zoom + automatic client mouse-coordinate remapping for custom canvases like Lotus 1-2-3 grids), `--font-scale` (`CreateFontIndirectW/A` + DirectWrite height multiplier), `--resizable-dialogs` (adds `WS_THICKFRAME | WS_MAXIMIZEBOX` to fixed dialogs with smart bottom-right button anchoring, listbox/edit stretching, and proportional control/font scaling), live Tweaker controls (`[9]` UI Scale, `[0]` Font Scale, `[R]` Resizable Dialogs), and built-in `lotus123` & `lotus_suite` Community Presets.
 - **Taskbar Watcher Flyout (`--flyout` / `Ctrl+Alt+W`) & Active-Window Live Hook (`Ctrl+Alt+H`)**: Added an optional dark Fluent taskbar flyout popup in FastRedirect Studio listing live open windows with legacy scores, quick `UI Scale` / `Modern Fonts` / `Resize Dialogs` toggles, one-click **Try Live Hook**, and **Make Permanent** (`Proxy`, `PE Patch`, `Always Auto-Hook`, `Undo/Revert`).
