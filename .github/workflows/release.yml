@@ -1,0 +1,181 @@
+name: Build & Publish Release Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach binaries to (e.g. v2.3.0)'
+        required: true
+        default: 'v2.3.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 (x64 + x86), CMake, Ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-mingw-w64-x86-64 g++-mingw-w64-i686 cmake ninja-build
+
+      - name: Build Windows x64 (Subsystem 5.02)
+        run: |
+          cmake -S . -B build/x64 -G Ninja \
+            -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
+            -DCMAKE_C_COMPILER=/usr/bin/x86_64-w64-mingw32-gcc \
+            -DCMAKE_CXX_COMPILER=/usr/bin/x86_64-w64-mingw32-g++ \
+            -DCMAKE_RC_COMPILER=/usr/bin/x86_64-w64-mingw32-windres \
+            -DCMAKE_AR=/usr/bin/x86_64-w64-mingw32-ar \
+            -DFR_ARCH=x64 -DFR_BITS=64 -DFR_SUBSYSTEM_VER=5.02 \
+            -DCMAKE_BUILD_TYPE=Release
+          ninja -C build/x64
+
+      - name: Build Windows x86 (Subsystem 5.01)
+        run: |
+          cmake -S . -B build/x86 -G Ninja \
+            -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686 \
+            -DCMAKE_C_COMPILER=/usr/bin/i686-w64-mingw32-gcc \
+            -DCMAKE_CXX_COMPILER=/usr/bin/i686-w64-mingw32-g++ \
+            -DCMAKE_RC_COMPILER=/usr/bin/i686-w64-mingw32-windres \
+            -DCMAKE_AR=/usr/bin/i686-w64-mingw32-ar \
+            -DFR_ARCH=x86 -DFR_BITS=32 -DFR_SUBSYSTEM_VER=5.01 \
+            -DCMAKE_BUILD_TYPE=Release
+          ninja -C build/x86
+
+      - name: Stage, Strip, XP ABI Audit & Package Portable ZIP
+        env:
+          REL_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          python3 - << 'EOF'
+          import os, shutil, zipfile, hashlib, json, subprocess
+
+          root = os.getcwd()
+          dist = os.path.join(root, 'dist')
+          rel  = os.path.join(root, 'release')
+          tag  = os.environ['REL_TAG']
+          ver  = tag.lstrip('v')
+
+          shutil.rmtree(dist, ignore_errors=True)
+          shutil.rmtree(rel, ignore_errors=True)
+          for sub in ['proxy/x64', 'proxy/x86', 'samples', 'ultraview2']:
+              os.makedirs(os.path.join(dist, sub), exist_ok=True)
+          os.makedirs(rel, exist_ok=True)
+
+          for fn in ['Everything64.dll', 'Everything32.dll']:
+              p = os.path.join(root, 'third_party/everything', fn)
+              if os.path.exists(p): shutil.copy2(p, os.path.join(dist, fn))
+          shutil.copytree(os.path.join(root, 'third_party/ultraview2'), os.path.join(dist, 'ultraview2'), dirs_exist_ok=True)
+
+          for fn in ['fastredirect.exe', 'fastredirect_ui.exe', 'fr_runtime64.dll', 'fr_inject64.exe']:
+              shutil.copy2(os.path.join(root, 'build/x64', fn), os.path.join(dist, fn))
+          shutil.copy2(os.path.join(root, 'build/x64/proxy/version.dll'), os.path.join(dist, 'proxy/x64/version.dll'))
+          for fn in ['legacy_gdi_app64.exe', 'hardcoded_white_app64.exe', 'legacy_console_app64.exe', 'avx2_sample_app64.exe']:
+              shutil.copy2(os.path.join(root, 'build/x64', fn), os.path.join(dist, 'samples', fn))
+
+          for fn in ['fastredirect32.exe', 'fastredirect_ui32.exe', 'fr_runtime32.dll', 'fr_inject32.exe']:
+              shutil.copy2(os.path.join(root, 'build/x86', fn), os.path.join(dist, fn))
+          shutil.copy2(os.path.join(root, 'build/x86/proxy/version.dll'), os.path.join(dist, 'proxy/x86/version.dll'))
+          for fn in ['legacy_gdi_app32.exe', 'hardcoded_white_app32.exe', 'legacy_console_app32.exe', 'avx2_sample_app32.exe']:
+              shutil.copy2(os.path.join(root, 'build/x86', fn), os.path.join(dist, 'samples', fn))
+
+          x64_bins = ['fastredirect.exe', 'fastredirect_ui.exe', 'fr_runtime64.dll', 'fr_inject64.exe', 'proxy/x64/version.dll',
+                      'samples/legacy_gdi_app64.exe', 'samples/hardcoded_white_app64.exe', 'samples/legacy_console_app64.exe', 'samples/avx2_sample_app64.exe']
+          x86_bins = ['fastredirect32.exe', 'fastredirect_ui32.exe', 'fr_runtime32.dll', 'fr_inject32.exe', 'proxy/x86/version.dll',
+                      'samples/legacy_gdi_app32.exe', 'samples/hardcoded_white_app32.exe', 'samples/legacy_console_app32.exe', 'samples/avx2_sample_app32.exe']
+          for f in x64_bins:
+              subprocess.check_call(['x86_64-w64-mingw32-strip', '--strip-unneeded', os.path.join(dist, f)])
+          for f in x86_bins:
+              subprocess.check_call(['i686-w64-mingw32-strip', '--strip-unneeded', os.path.join(dist, f)])
+
+          default_cfg = {
+              "version": 2,
+              "allow_shift_bypass": True,
+              "defaults": {
+                  "enabled": True, "backend": "auto", "backdrop": "mica",
+                  "smart_dark": "syscolor_and_shader", "dpi_mode": "virtual_dpi_gpu",
+                  "theme_pack": "win11_dark", "dark_titlebar": True, "rounded_corners": True,
+                  "force_xp_chrome": False, "gdi_translation": True, "directwrite_text": True,
+                  "modernize_fonts": False, "resizable_dialogs": False, "ui_scale": 1.0,
+                  "font_scale": 1.0, "layout_mode": "auto", "memdc_vector_replay": True,
+                  "vsync": True, "show_hud": False, "auto_framework_presets": True,
+                  "safe_mode_watchdog": True, "fps_limit": 0, "smart_dark_strength": 0.85,
+                  "smart_dark_threshold": 0.72, "mica_client_bleed": False,
+                  "cpu_isa_redirect": "auto"
+              },
+              "apps": {}
+          }
+          with open(os.path.join(dist, 'fastredirect.json'), 'w', encoding='utf-8') as f:
+              json.dump(default_cfg, f, indent=2)
+
+          forbidden = ['dwmapi.dll','d2d1.dll','dwrite.dll','dcomp.dll','d3d11.dll','dxgi.dll',
+                       'd3d9.dll','shcore.dll','uxtheme.dll','api-ms-win-crt','ucrtbase.dll','vcruntime','libwinpthread']
+          audit_bins = [
+              ('x86_64-w64-mingw32-objdump', 'fastredirect.exe'),
+              ('x86_64-w64-mingw32-objdump', 'fastredirect_ui.exe'),
+              ('x86_64-w64-mingw32-objdump', 'fr_runtime64.dll'),
+              ('x86_64-w64-mingw32-objdump', 'fr_inject64.exe'),
+              ('x86_64-w64-mingw32-objdump', 'proxy/x64/version.dll'),
+              ('i686-w64-mingw32-objdump', 'fastredirect32.exe'),
+              ('i686-w64-mingw32-objdump', 'fastredirect_ui32.exe'),
+              ('i686-w64-mingw32-objdump', 'fr_runtime32.dll'),
+              ('i686-w64-mingw32-objdump', 'fr_inject32.exe'),
+              ('i686-w64-mingw32-objdump', 'proxy/x86/version.dll'),
+          ]
+          for od, relp in audit_bins:
+              out = subprocess.check_output([od, '-p', os.path.join(dist, relp)], text=True)
+              dlls = [l.split('DLL Name:')[1].strip() for l in out.splitlines() if 'DLL Name:' in l]
+              sub_maj = [l.split()[-1] for l in out.splitlines() if 'MajorSubsystemVersion' in l][0]
+              bad = [d for d in dlls if any(x in d.lower() for x in forbidden)]
+              assert sub_maj == '5' and not bad, f'XP ABI failed for {relp}: sub={sub_maj} bad={bad}'
+          print('XP ABI Static Import Audit: 10/10 PASS')
+
+          zip_path = os.path.join(rel, f'FastRedirect-Portable-v{ver}.zip')
+          with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for dirpath, _, filenames in os.walk(dist):
+                  for fn in sorted(filenames):
+                      full = os.path.join(dirpath, fn)
+                      zf.write(full, os.path.relpath(full, dist))
+              for extra in ['README.md', 'LICENSE', 'assets/fastredirect.ico']:
+                  zf.write(os.path.join(root, extra), os.path.basename(extra))
+
+          standalone = [
+              (zip_path, f'FastRedirect-Portable-v{ver}.zip'),
+              (os.path.join(dist, 'fastredirect.exe'), 'fastredirect.exe'),
+              (os.path.join(dist, 'fastredirect32.exe'), 'fastredirect32.exe'),
+              (os.path.join(dist, 'fastredirect_ui.exe'), 'fastredirect_ui.exe'),
+              (os.path.join(dist, 'fastredirect_ui32.exe'), 'fastredirect_ui32.exe'),
+              (os.path.join(dist, 'fr_runtime64.dll'), 'fr_runtime64.dll'),
+              (os.path.join(dist, 'fr_runtime32.dll'), 'fr_runtime32.dll'),
+              (os.path.join(dist, 'fr_inject64.exe'), 'fr_inject64.exe'),
+              (os.path.join(dist, 'fr_inject32.exe'), 'fr_inject32.exe'),
+              (os.path.join(dist, 'proxy/x64/version.dll'), 'version.dll'),
+              (os.path.join(dist, 'proxy/x86/version.dll'), 'version-x86.dll'),
+          ]
+          lines = []
+          for src, name in standalone:
+              dst = os.path.join(rel, name)
+              if os.path.abspath(src) != os.path.abspath(dst):
+                  shutil.copy2(src, dst)
+              h = hashlib.sha256(open(dst, 'rb').read()).hexdigest()
+              lines.append(f'{h}  {name}')
+          with open(os.path.join(rel, 'SHA256SUMS.txt'), 'w', encoding='ascii', newline='\r\n') as f:
+              f.write('\n'.join(lines) + '\n')
+          EOF
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if ! gh release view "$REL_TAG" >/dev/null 2>&1; then
+            gh release create "$REL_TAG" --title "FastRedirect $REL_TAG" --generate-notes
+          fi
+          gh release upload "$REL_TAG" release/* --clobber
